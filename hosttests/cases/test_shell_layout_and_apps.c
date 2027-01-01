@@ -15,6 +15,7 @@
 #include "shell_apps.h"
 #include "shell_cli.h"
 #include "shell_layout.h"
+#include "shell_state.h"
 #include "wm/wm_proto.h"
 
 #include <dirent.h>
@@ -119,31 +120,6 @@ static void test_cli_privileged_fd_and_options(void)
     assert_eq(300u, shell_cli_resolve_scale_pct("300"));
     assert_eq(300u, shell_cli_resolve_scale_pct("450"));
     assert_eq(100u, shell_cli_resolve_scale_pct("invalid"));
-}
-
-static void test_apps_catalog_matching_and_filtering(void)
-{
-    assert_eq((int)SHELL_APP_TERMINAL, (int)shell_app_match_title("Terminal - /bin/sh"));
-    assert_eq(0, strcmp(g_shell_apps[SHELL_APP_MONITOR].exec_path, "/bin/pulse"));
-    assert_eq((int)SHELL_APP_MONITOR, (int)shell_app_match_title("OS01 CPU Monitor"));
-    assert_eq((int)SHELL_APP_FILES, (int)shell_app_match_title("文件管理器"));
-    assert_eq((int)SHELL_APP_PACKAGES, (int)shell_app_match_title("ospkg packages"));
-    assert_eq((int)SHELL_APP_SETTINGS, (int)shell_app_match_title("System Settings"));
-    assert_eq((int)SHELL_APP_UNKNOWN, (int)shell_app_match_title("wm_demo"));
-    assert_eq((int)SHELL_APP_UNKNOWN, (int)shell_app_match_title(""));
-
-    shell_app_id_t ids[SHELL_APP_COUNT];
-    assert_eq(SHELL_APP_COUNT, (uint32_t)shell_app_filter("", ids, SHELL_APP_COUNT));
-    assert_eq(1u, (uint32_t)shell_app_filter("term", ids, SHELL_APP_COUNT));
-    assert_eq((int)SHELL_APP_TERMINAL, (int)ids[0]);
-    assert_eq(1u, (uint32_t)shell_app_filter("OSPKG", ids, SHELL_APP_COUNT));
-    assert_eq((int)SHELL_APP_PACKAGES, (int)ids[0]);
-    assert_eq(0u, (uint32_t)shell_app_filter("nonexistent_xyz", ids, SHELL_APP_COUNT));
-
-    /* Mobile dock pins exactly 3 apps (Terminal, Monitor, Files) alongside All Apps */
-    assert_eq(3u, (uint32_t)shell_app_pinned(SHELL_PIN_MOBILE, ids, SHELL_APP_COUNT));
-    assert_eq(3u, (uint32_t)shell_app_pinned(SHELL_PIN_DESKTOP, ids, SHELL_APP_COUNT));
-    assert_eq(5u, (uint32_t)shell_app_pinned(SHELL_PIN_COMPACT, ids, SHELL_APP_COUNT));
 }
 
 static void assert_spec_valid_wire(const shell_surface_spec_t *spec, uint32_t sw, uint32_t sh)
@@ -1084,6 +1060,482 @@ static void test_reap_app_failure(void)
     cat_rm_rf(dir);
 }
 
+
+/* ── GUI app catalog Task 5: shell state / layout / policy integration ── */
+
+static void state_open_launcher(shell_state_t *st)
+{
+    shell_intent_t tmp[SHELL_MAX_INTENTS];
+    shell_state_handle_hotkey(st, WM_SHELL_HK_LAUNCHER, 1000ull);
+    (void)shell_state_drain_intents(st, tmp, SHELL_MAX_INTENTS);
+}
+
+static shell_bar_slots_t state_bar_slots(const shell_state_t *st)
+{
+    shell_bar_slots_t slots;
+    memset(&slots, 0, sizeof(slots));
+    const app_entry_t *pinned[8];
+    uint32_t form = (uint32_t)st->form_factor;
+    size_t np = app_catalog_pinned(st->catalog, form, pinned, 8);
+    if (st->form_factor == SHELL_FORM_MOBILE) {
+        shell_layout_bar_slots(st->chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME].width,
+                               st->chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME].height,
+                               st->scale_pct, st->form_factor, np, &slots);
+    } else {
+        shell_layout_bar_slots(st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].width,
+                               st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].height,
+                               st->scale_pct, st->form_factor, np, &slots);
+    }
+    return slots;
+}
+
+static void click_rect(shell_state_t *st, shell_surface_slot_t slot, shell_rect_t r, uint64_t now)
+{
+    assert_true(r.w > 0 && r.h > 0);
+    shell_state_handle_click(st, slot, r.x + r.w / 2, r.y + r.h / 2, now);
+}
+
+static uint32_t drain_kind_count(shell_state_t *st, shell_intent_kind_t kind,
+                                 shell_intent_t *out, uint32_t max_out)
+{
+    shell_intent_t all[SHELL_MAX_INTENTS];
+    uint32_t n = shell_state_drain_intents(st, all, SHELL_MAX_INTENTS);
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (all[i].kind == kind) {
+            if (out && k < max_out) out[k] = all[i];
+            k++;
+        }
+    }
+    return k;
+}
+
+static void test_catalog_launcher_pages(void)
+{
+    TEST_SUITE("shell launcher catalog results, pagination, search reset and forms");
+    char tmpl[] = "/tmp/os01-shell-pages.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+
+    char id[16];
+    for (int i = 0; i < 14; i++) {
+        snprintf(id, sizeof(id), "app%02d", i);
+        char name[32];
+        snprintf(name, sizeof(name), "应用%02d", i);
+        cat_write_app_full(dir, id, prog, name, id, "apps", "");
+    }
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    shell_state_t st;
+    shell_state_init(&st, 1280u, 720u, 100u, GFX_SEED_SAGE, false, false, true);
+    shell_state_set_catalog(&st, catalog);
+    state_open_launcher(&st);
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)st.active_overlay);
+    assert_eq(14u, st.launcher_item_count);
+
+    shell_launcher_grid_t grid = shell_geom_launcher_grid(&st, st.launcher_item_count);
+    assert_true(grid.cols >= 1);
+    assert_true(grid.visible_rows >= 1);
+    assert_true(grid.per_page >= 1);
+    assert_true(grid.per_page < 14); /* fixture must span pages */
+    int32_t expect_pages = (14 + grid.per_page - 1) / grid.per_page;
+    assert_eq(expect_pages, grid.page_count);
+    assert_eq(0u, st.launcher_page);
+
+    /* Clicking the first cell launches the first item. */
+    shell_rect_t c0 = shell_layout_launcher_cell(&grid, 0);
+    assert_true(c0.w > 0 && c0.h > 0);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, c0, 1100ull);
+    shell_intent_t intents[SHELL_MAX_INTENTS];
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, st.launcher_items[0]->id));
+    assert_eq((int)SHELL_OVERLAY_NONE, (int)st.active_overlay);
+
+    /* Next-page button switches pages and cell 0 launches index per_page. */
+    state_open_launcher(&st);
+    grid = shell_geom_launcher_grid(&st, st.launcher_item_count);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, grid.next_btn, 1200ull);
+    assert_eq(1u, st.launcher_page);
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)st.active_overlay);
+    c0 = shell_layout_launcher_cell(&grid, 0);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, c0, 1250ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, st.launcher_items[grid.per_page]->id));
+
+    /* Keyboard focus movement wraps across pages and Enter launches focus. */
+    state_open_launcher(&st);
+    for (int32_t i = 0; i < grid.per_page; i++) {
+        shell_state_handle_key(&st, SHELL_KEY_TAB, 0u, true, 1300ull);
+    }
+    assert_eq(grid.per_page, st.launcher_focus_idx);
+    assert_eq(1u, st.launcher_page);
+    shell_state_handle_key(&st, SHELL_KEY_ENTER, 0u, true, 1310ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, st.launcher_items[grid.per_page]->id));
+
+    /* Search changes reset to page 0 and reset focus; page count follows results. */
+    state_open_launcher(&st);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, grid.next_btn, 1400ull);
+    assert_eq(1u, st.launcher_page);
+    shell_state_handle_key(&st, 0u, (uint32_t)'a', true, 1410ull);
+    shell_state_handle_key(&st, 0u, (uint32_t)'p', true, 1411ull);
+    shell_state_handle_key(&st, 0u, (uint32_t)'p', true, 1412ull);
+    shell_state_handle_key(&st, 0u, (uint32_t)'0', true, 1413ull);
+    assert_eq(0u, st.launcher_page);
+    assert_eq(0, st.launcher_focus_idx);
+    assert_eq(0, strcmp(st.search_query, "app0"));
+    assert_eq(10u, st.launcher_item_count); /* app00..app09 */
+    grid = shell_geom_launcher_grid(&st, st.launcher_item_count);
+    assert_eq(1, grid.page_count);
+    shell_state_handle_key(&st, SHELL_KEY_ESC, 0u, true, 1420ull);
+    assert_eq(0u, st.search_query[0]);
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)st.active_overlay);
+
+    /* Zero-result catalog: no crashes, no launches, page count 0. */
+    shell_state_handle_dismiss(&st);
+    app_catalog_t *empty = app_catalog_create();
+    assert_not_null(empty);
+    shell_state_set_catalog(&st, empty);
+    state_open_launcher(&st);
+    assert_eq(0u, st.launcher_item_count);
+    grid = shell_geom_launcher_grid(&st, 0);
+    assert_eq(0, grid.page_count);
+    shell_state_handle_key(&st, SHELL_KEY_TAB, 0u, true, 1500ull);
+    shell_state_handle_key(&st, SHELL_KEY_ENTER, 0u, true, 1510ull);
+    shell_state_handle_key(&st, SHELL_KEY_DOWN, 0u, true, 1520ull);
+    assert_eq(0u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, NULL, 0));
+    click_rect(&st, SHELL_SURFACE_OVERLAY, grid.prev_btn, 1530ull);
+    assert_eq(0u, st.launcher_page);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, grid.next_btn, 1540ull);
+    assert_eq(0u, st.launcher_page);
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)st.active_overlay);
+    app_catalog_destroy(empty);
+
+    /* Three forms and scales: grid dimensions and page navigation stay valid. */
+    struct {
+        uint32_t sw, sh, scale;
+        shell_form_factor_t form;
+    } cases[] = {
+        { 1280u, 720u, 100u, SHELL_FORM_DESKTOP },
+        { 1920u, 1080u, 200u, SHELL_FORM_COMPACT },
+        { 390u, 844u, 100u, SHELL_FORM_MOBILE },
+        { 390u, 844u, 150u, SHELL_FORM_MOBILE },
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        shell_state_t cs;
+        shell_state_init(&cs, cases[k].sw, cases[k].sh, cases[k].scale,
+                         GFX_SEED_SAGE, false, false, true);
+        assert_eq((int)cases[k].form, (int)cs.form_factor);
+        shell_state_set_catalog(&cs, catalog);
+        state_open_launcher(&cs);
+        shell_launcher_grid_t g2 = shell_geom_launcher_grid(&cs, cs.launcher_item_count);
+        assert_eq(14u, cs.launcher_item_count);
+        assert_true(g2.per_page >= 1);
+        int32_t ep = (14 + g2.per_page - 1) / g2.per_page;
+        assert_eq(ep, g2.page_count);
+        if (g2.page_count > 1) {
+            click_rect(&cs, SHELL_SURFACE_OVERLAY, g2.next_btn, 2000ull);
+            assert_eq(1u, cs.launcher_page);
+            click_rect(&cs, SHELL_SURFACE_OVERLAY, g2.prev_btn, 2010ull);
+            assert_eq(0u, cs.launcher_page);
+        }
+    }
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_pinned_window_identity(void)
+{
+    TEST_SUITE("shell pinned slots use stable app IDs and MRU activation");
+    char tmpl[] = "/tmp/os01-shell-pinned.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+
+    cat_write_app_full(dir, "terminal", prog, "终端", "terminal;sh", "terminal", "terminal");
+    cat_write_app_full(dir, "pulse", prog, "系统监控", "monitor;cpu", "monitor", "system-monitor");
+    cat_write_app_full(dir, "files", prog, "文件", "files;folder", "files", "file-manager");
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    shell_state_t st;
+    shell_state_init(&st, 1280u, 720u, 100u, GFX_SEED_SAGE, false, false, true);
+    shell_state_set_catalog(&st, catalog);
+
+    wm_evt_shell_window_list_v2_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.generation = 1u;
+    hdr.form_factor = SHELL_FORM_DESKTOP;
+    hdr.scale_pct = 100u;
+    hdr.focused_handle = 22u;
+    hdr.count = 5u;
+    wm_shell_window_info_v2_t wins[5];
+    memset(wins, 0, sizeof(wins));
+    wins[0].handle = 20u; wins[0].layer = WM_LAYER_NORMAL;
+    snprintf(wins[0].app_id, sizeof(wins[0].app_id), "terminal");
+    snprintf(wins[0].title, sizeof(wins[0].title), "Terminal");
+    wins[1].handle = 21u; wins[1].layer = WM_LAYER_NORMAL;
+    snprintf(wins[1].app_id, sizeof(wins[1].app_id), "terminal");
+    snprintf(wins[1].title, sizeof(wins[1].title), "Terminal");
+    wins[2].handle = 22u; wins[2].layer = WM_LAYER_NORMAL;
+    snprintf(wins[2].app_id, sizeof(wins[2].app_id), "files");
+    snprintf(wins[2].title, sizeof(wins[2].title), "sh");
+    wins[3].handle = 23u; wins[3].layer = WM_LAYER_NORMAL;
+    snprintf(wins[3].title, sizeof(wins[3].title), "sh");
+    wins[4].handle = 24u; wins[4].layer = WM_LAYER_NORMAL;
+    snprintf(wins[4].title, sizeof(wins[4].title), "Unknown");
+    shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
+
+    assert_eq(2u, shell_state_count_app_windows(&st, "terminal"));
+    assert_eq(1u, shell_state_count_app_windows(&st, "files"));
+    assert_eq(0u, shell_state_count_app_windows(&st, "sh"));
+    assert_eq(0u, shell_state_count_app_windows(&st, "unknown"));
+    assert_eq(0u, shell_state_count_app_windows(&st, ""));
+    assert_eq(0u, shell_state_count_app_windows(&st, NULL));
+
+    shell_bar_slots_t slots = state_bar_slots(&st);
+    assert_true(slots.app_slots >= 3);
+    shell_intent_t intents[SHELL_MAX_INTENTS];
+
+    /* Clicking pinned terminal activates MRU handle 20 despite focused=files. */
+    click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[0], 1000ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, intents, SHELL_MAX_INTENTS));
+    assert_eq(WM_SHELL_ACT_ACTIVATE, intents[0].wm_action);
+    assert_eq(20u, intents[0].target_handle);
+
+    /* Already focused MRU instance stays put. */
+    hdr.focused_handle = 20u;
+    shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
+    click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[0], 1100ull);
+    assert_eq(0u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, NULL, 0));
+
+    /* Files window titled "sh" activates by app_id, not title substring. */
+    hdr.focused_handle = 20u;
+    shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
+    click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[2], 1200ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, intents, SHELL_MAX_INTENTS));
+    assert_eq(22u, intents[0].target_handle);
+    assert_eq(WM_SHELL_ACT_ACTIVATE, intents[0].wm_action);
+
+    /* Minimized MRU window still activates rather than toggling minimize. */
+    wins[0].flags = WM_SHELL_WIN_MINIMIZED;
+    hdr.focused_handle = 20u;
+    shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
+    click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[0], 1300ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, intents, SHELL_MAX_INTENTS));
+    assert_eq(20u, intents[0].target_handle);
+    assert_eq(WM_SHELL_ACT_ACTIVATE, intents[0].wm_action);
+    wins[0].flags = 0u;
+
+    /* No running windows: pinned click launches a new instance by ID. */
+    wm_evt_shell_window_list_v2_t empty_hdr;
+    memset(&empty_hdr, 0, sizeof(empty_hdr));
+    empty_hdr.generation = 2u;
+    empty_hdr.form_factor = SHELL_FORM_DESKTOP;
+    empty_hdr.scale_pct = 100u;
+    shell_state_apply_window_list_v2(&st, &empty_hdr, NULL, 0u);
+    assert_eq(0u, shell_state_count_app_windows(&st, "terminal"));
+    click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[0], 1400ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, "terminal"));
+
+    /* Legacy snapshot conversion clears app IDs. */
+    shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
+    assert_eq(2u, shell_state_count_app_windows(&st, "terminal"));
+    wm_evt_shell_window_list_t old_hdr;
+    memset(&old_hdr, 0, sizeof(old_hdr));
+    old_hdr.generation = 3u;
+    old_hdr.form_factor = SHELL_FORM_DESKTOP;
+    old_hdr.scale_pct = 100u;
+    old_hdr.count = 2u;
+    wm_shell_window_info_t old_wins[2];
+    memset(old_wins, 0, sizeof(old_wins));
+    old_wins[0].handle = 30u; old_wins[0].layer = WM_LAYER_NORMAL;
+    snprintf(old_wins[0].title, sizeof(old_wins[0].title), "Terminal");
+    old_wins[1].handle = 31u; old_wins[1].layer = WM_LAYER_NORMAL;
+    snprintf(old_wins[1].title, sizeof(old_wins[1].title), "Files");
+    shell_state_apply_window_list(&st, &old_hdr, old_wins, 2u);
+    assert_eq(2u, st.window_count);
+    assert_eq(0u, st.windows[0].app_id[0]);
+    assert_eq(0u, st.windows[1].app_id[0]);
+    assert_eq(0u, shell_state_count_app_windows(&st, "terminal"));
+    assert_eq(0u, shell_state_count_app_windows(&st, "files"));
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_role_candidates(void)
+{
+    TEST_SUITE("role shortcuts resolve defaults, filter launcher or warn");
+    char tmpl[] = "/tmp/os01-shell-roles.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+
+    cat_write_app_full(dir, "terminal", prog, "终端", "terminal;sh", "terminal", "terminal");
+    cat_write_app_full(dir, "pulse", prog, "系统监控", "monitor;cpu", "monitor", "system-monitor");
+    cat_write_app_full(dir, "pulse2", prog, "监控2", "monitor", "monitor", "system-monitor");
+    cat_write_app_full(dir, "files", prog, "文件", "files", "files", "file-manager");
+    cat_write_app_full(dir, "settings", prog, "设置", "settings", "settings", "settings");
+    char conf[512];
+    snprintf(conf, sizeof(conf), "%s/defaults.conf", dir);
+    cat_write_text(conf, "Default.system-monitor=missing\n", 0644);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    shell_state_t st;
+    shell_state_init(&st, 390u, 844u, 100u, GFX_SEED_SAGE, false, false, true);
+    shell_state_set_catalog(&st, catalog);
+
+    /* Monitor card with two candidates + invalid default opens filtered Launcher. */
+    shell_state_handle_click(&st, SHELL_SURFACE_MOBILE_HOME, 195, 195, 1000ull);
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)st.active_overlay);
+    assert_eq(0, strcmp(st.launcher_role_filter, "system-monitor"));
+    assert_eq(2u, st.launcher_item_count);
+    shell_intent_t intents[SHELL_MAX_INTENTS];
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_SWITCH_OVERLAY, intents, SHELL_MAX_INTENTS));
+    assert_eq((int)SHELL_OVERLAY_LAUNCHER, (int)intents[0].overlay_kind);
+    shell_launcher_grid_t grid = shell_geom_launcher_grid(&st, st.launcher_item_count);
+    shell_rect_t c0 = shell_layout_launcher_cell(&grid, 0);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, c0, 1100ull);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, "pulse"));
+    assert_eq((int)SHELL_OVERLAY_NONE, (int)st.active_overlay);
+
+    /* Unique file-manager role: storage card launches directly. */
+    shell_state_handle_click(&st, SHELL_SURFACE_MOBILE_HOME, 195, 310, 1200ull);
+    assert_eq((int)SHELL_OVERLAY_NONE, (int)st.active_overlay);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, "files"));
+
+    /* Valid configured default wins over multiple candidates. */
+    cat_write_text(conf, "Default.system-monitor=pulse2\n", 0644);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    shell_state_set_catalog(&st, catalog);
+    shell_state_handle_click(&st, SHELL_SURFACE_MOBILE_HOME, 195, 195, 1300ull);
+    assert_eq((int)SHELL_OVERLAY_NONE, (int)st.active_overlay);
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_LAUNCH_APP, intents, SHELL_MAX_INTENTS));
+    assert_eq(0, strcmp(intents[0].app_id, "pulse2"));
+
+    /* Zero terminal candidates: Launcher footer terminal shortcut warns, no launch. */
+    char tpath[512];
+    snprintf(tpath, sizeof(tpath), "%s/terminal.app", dir);
+    assert_eq(0, unlink(tpath));
+    cat_write_text(conf, "", 0644);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    shell_state_set_catalog(&st, catalog);
+    /* Desktop-sized state so the footer geometry has ample space. */
+    shell_state_t dst;
+    shell_state_init(&dst, 1280u, 720u, 100u, GFX_SEED_SAGE, false, false, true);
+    shell_state_set_catalog(&dst, catalog);
+    state_open_launcher(&dst);
+    shell_launcher_grid_t dg = shell_geom_launcher_grid(&dst, dst.launcher_item_count);
+    assert_true(dg.terminal_btn.w > 0 && dg.terminal_btn.h > 0);
+    click_rect(&dst, SHELL_SURFACE_OVERLAY, dg.terminal_btn, 1400ull);
+    assert_true(dst.snackbar_visible);
+    assert_eq(0, strcmp(dst.snackbar_text, "应用不可用"));
+    assert_eq(0u, drain_kind_count(&dst, SHELL_INTENT_LAUNCH_APP, NULL, 0));
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_refresh_pending_intent(void)
+{
+    TEST_SUITE("catalog refresh rebuilds launcher and pending intents re-lookup by ID");
+    char tmpl[] = "/tmp/os01-shell-refresh.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+    cat_write_app_full(dir, "alpha", prog, "Alpha", "a", "apps", "");
+    cat_write_app_full(dir, "beta", prog, "Beta", "b", "apps", "");
+    cat_write_app_full(dir, "gamma", prog, "Gamma", "g", "apps", "");
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    shell_state_t st;
+    shell_state_init(&st, 1280u, 720u, 100u, GFX_SEED_SAGE, false, false, true);
+    shell_state_set_catalog(&st, catalog);
+    state_open_launcher(&st);
+    assert_eq(3u, st.launcher_item_count);
+    shell_launcher_grid_t grid = shell_geom_launcher_grid(&st, st.launcher_item_count);
+    shell_rect_t cell1 = shell_layout_launcher_cell(&grid, 1);
+    click_rect(&st, SHELL_SURFACE_OVERLAY, cell1, 1000ull);
+    shell_intent_t intents[SHELL_MAX_INTENTS];
+    uint32_t n = shell_state_drain_intents(&st, intents, SHELL_MAX_INTENTS);
+    assert_eq(2u, n); /* SWITCH_OVERLAY + LAUNCH_APP */
+    shell_intent_t pending;
+    bool have_pending = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (intents[i].kind == SHELL_INTENT_LAUNCH_APP) {
+            pending = intents[i];
+            have_pending = true;
+        }
+    }
+    assert_true(have_pending);
+    assert_eq(0, strcmp(pending.app_id, "beta"));
+
+    /* Uninstall beta, add delta; refresh while a Launcher view is open. */
+    char bpath[512];
+    snprintf(bpath, sizeof(bpath), "%s/beta.app", dir);
+    assert_eq(0, unlink(bpath));
+    cat_write_app_full(dir, "delta", prog, "Delta", "d", "apps", "");
+    state_open_launcher(&st);
+    st.launcher_focus_idx = 2;
+    st.dirty_mask = 0u;
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    shell_state_set_catalog(&st, catalog);
+    assert_null(app_catalog_find(catalog, "beta"));
+    assert_not_null(app_catalog_find(catalog, "delta"));
+    assert_eq(3u, st.launcher_item_count);
+    assert_eq(0, strcmp(st.launcher_items[0]->id, "alpha"));
+    assert_eq(0, strcmp(st.launcher_items[1]->id, "delta"));
+    assert_eq(0, strcmp(st.launcher_items[2]->id, "gamma"));
+    assert_true((st.dirty_mask & (1u << SHELL_SURFACE_OVERLAY)) != 0u);
+
+    /* Removing more entries clamps stale focus/page indices safely. */
+    snprintf(bpath, sizeof(bpath), "%s/delta.app", dir);
+    assert_eq(0, unlink(bpath));
+    snprintf(bpath, sizeof(bpath), "%s/gamma.app", dir);
+    assert_eq(0, unlink(bpath));
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    st.launcher_focus_idx = 2;
+    st.launcher_page = 3;
+    shell_state_set_catalog(&st, catalog);
+    assert_eq(1u, st.launcher_item_count);
+    assert_eq(0, st.launcher_focus_idx);
+    assert_eq(0u, st.launcher_page);
+
+    /* Pending intent still names the old ID and cannot launch the new entry. */
+    assert_null(app_catalog_find(catalog, pending.app_id));
+    errno = 0;
+    assert_eq(-1, shell_launch_entry(catalog, pending.app_id, "/tmp/s.sock",
+                                    100u, GFX_SEED_SAGE, 0, NULL));
+    assert_eq(ENOENT, errno);
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, catalog_launcher_pages, NULL, test_catalog_launcher_pages, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, pinned_window_identity, NULL, test_pinned_window_identity, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, role_candidates, NULL, test_role_candidates, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, refresh_pending_intent, NULL, test_refresh_pending_intent, NULL);
+
 HOST_CASE(HOSTTEST_SUITE_ID, spawn_entry, NULL, test_spawn_entry, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, reap_app_failure, NULL, test_reap_app_failure, NULL);
 
@@ -1093,7 +1545,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, catalog_policy, NULL, test_catalog_policy, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, catalog_icons, NULL, test_catalog_icons, NULL);
 
 HOST_CASE(HOSTTEST_SUITE_ID, cli_privileged_fd_and_options, NULL, test_cli_privileged_fd_and_options, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, apps_catalog_matching_and_filtering, NULL, test_apps_catalog_matching_and_filtering, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, three_form_factors_layer_v2_validation, NULL, test_three_form_factors_layer_v2_validation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, memory_budget_and_oom_rejection, NULL, test_memory_budget_and_oom_rejection, NULL);
 

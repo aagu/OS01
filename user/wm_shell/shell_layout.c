@@ -1,5 +1,4 @@
 #include "shell_layout.h"
-#include "shell_apps.h"
 #include <ui/theme.h>
 
 #include <string.h>
@@ -410,4 +409,267 @@ void shell_budget_release(shell_budget_t *b, uint32_t w, uint32_t h)
     } else {
         b->used_bytes -= bytes;
     }
+}
+
+void shell_layout_launcher_grid(uint32_t overlay_w, uint32_t overlay_h,
+                                uint32_t scale_pct, shell_form_factor_t form,
+                                size_t item_count, shell_launcher_grid_t *out)
+{
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    uint32_t s = ui_clamp_scale_pct(scale_pct);
+    int32_t ow = (overlay_w > 0u) ? (int32_t)overlay_w : 1;
+    int32_t oh = (overlay_h > 0u) ? (int32_t)overlay_h : 1;
+    int32_t pad = ui_dp_to_px(16, s);
+    int32_t avail_w = ow - 2 * pad;
+    if (avail_w < 1) avail_w = 1;
+    int32_t min_cell_w = ui_dp_to_px(96, s);
+    if (min_cell_w < 1) min_cell_w = 1;
+    int32_t cols = avail_w / min_cell_w;
+    if (cols < 1) cols = 1;
+    if (item_count > 0u && cols > (int32_t)item_count) {
+        cols = (int32_t)item_count;
+    }
+    int32_t cell_h = ui_dp_to_px(84, s);
+    if (cell_h < 1) cell_h = 1;
+    int32_t grid_top = ui_dp_to_px(84, s);
+    int32_t footer_y = oh - ui_dp_to_px(48, s);
+    int32_t grid_bottom = footer_y - ui_dp_to_px(8, s);
+    int32_t avail_h = grid_bottom - grid_top;
+    int32_t visible_rows = (avail_h >= cell_h) ? (avail_h / cell_h) : 0;
+    if (visible_rows < 0) visible_rows = 0;
+    int32_t per_page = cols * visible_rows;
+    if (per_page < 0) per_page = 0;
+    int32_t total_rows = (item_count > 0u)
+                             ? (int32_t)((item_count + (size_t)cols - 1u) / (size_t)cols)
+                             : 0;
+    int32_t page_count = 0;
+    if (per_page > 0 && item_count > 0u) {
+        page_count = (int32_t)((item_count + (size_t)per_page - 1u) / (size_t)per_page);
+    }
+
+    out->x = pad;
+    out->y = grid_top;
+    out->cols = cols;
+    out->rows = total_rows;
+    out->cell_w = avail_w / cols;
+    out->cell_h = cell_h;
+    out->visible_rows = visible_rows;
+    out->per_page = per_page;
+    out->page_count = page_count;
+    out->grid_area = (shell_rect_t){ pad, grid_top, avail_w, visible_rows * cell_h };
+
+    int32_t btn_h = ui_dp_to_px(32, s);
+    if (btn_h > oh) btn_h = oh;
+    if (btn_h < 0) btn_h = 0;
+    int32_t fy = footer_y;
+    if (fy < 0) fy = 0;
+    if (fy + btn_h > oh) {
+        btn_h = (oh > fy) ? (oh - fy) : 0;
+    }
+    int32_t gap_btn = ui_dp_to_px(8, s);
+    int32_t pwr_w = ui_dp_to_px(36, s);
+    int32_t px = ow - pad - pwr_w;
+    if (px < pad) {
+        px = pad;
+        pwr_w = ow - 2 * pad;
+        if (pwr_w < 0) pwr_w = 0;
+    }
+    out->power_btn = (shell_rect_t){ px, fy, pwr_w, btn_h };
+
+    int32_t page_w = ui_dp_to_px(32, s);
+    int32_t label_w = ui_dp_to_px(40, s);
+    if (page_w < 1) page_w = 1;
+    int32_t cursor = out->power_btn.x - gap_btn;
+    int32_t next_x = cursor - page_w;
+    int32_t label_x = next_x - label_w;
+    int32_t prev_x = label_x - page_w;
+    if (prev_x >= pad && btn_h > 0) {
+        out->prev_btn = (shell_rect_t){ prev_x, fy, page_w, btn_h };
+        out->page_label = (shell_rect_t){ label_x, fy, label_w, btn_h };
+        out->next_btn = (shell_rect_t){ next_x, fy, page_w, btn_h };
+        cursor = prev_x;
+    } else if (next_x >= pad && btn_h > 0) {
+        out->next_btn = (shell_rect_t){ next_x, fy, page_w, btn_h };
+        cursor = next_x;
+    } else {
+        cursor = out->power_btn.x;
+    }
+
+    cursor -= ui_dp_to_px(8, s);
+    if (form == SHELL_FORM_COMPACT) {
+        int32_t sw = ui_dp_to_px(84, s);
+        int32_t sx = cursor - sw;
+        if (sx >= pad && btn_h > 0) {
+            out->split_btn = (shell_rect_t){ sx, fy, sw, btn_h };
+            cursor = sx - ui_dp_to_px(8, s);
+        }
+    }
+    int32_t tw = ui_dp_to_px(84, s);
+    int32_t tx = cursor - tw;
+    if (tx >= pad && btn_h > 0) {
+        out->terminal_btn = (shell_rect_t){ tx, fy, tw, btn_h };
+    }
+}
+
+shell_rect_t shell_layout_launcher_cell(const shell_launcher_grid_t *g, size_t local_idx)
+{
+    shell_rect_t r = { 0, 0, 0, 0 };
+    if (!g || g->cols <= 0 || g->visible_rows <= 0 || g->per_page <= 0) {
+        return r;
+    }
+    if (local_idx >= (size_t)g->per_page) {
+        return r;
+    }
+    int32_t col = (int32_t)(local_idx % (size_t)g->cols);
+    int32_t row = (int32_t)(local_idx / (size_t)g->cols);
+    if (row >= g->visible_rows) {
+        return r;
+    }
+    r.x = g->x + col * g->cell_w;
+    r.y = g->y + row * g->cell_h;
+    r.w = g->cell_w;
+    r.h = g->cell_h;
+    return r;
+}
+
+void shell_layout_bar_slots(uint32_t width, uint32_t height, uint32_t scale_pct,
+                            shell_form_factor_t form, size_t pinned_count,
+                            shell_bar_slots_t *out)
+{
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    uint32_t s = ui_clamp_scale_pct(scale_pct);
+    int32_t w = (width > 0u) ? (int32_t)width : 1;
+    int32_t h = (height > 0u) ? (int32_t)height : 1;
+    if (form == SHELL_FORM_DESKTOP) {
+        int32_t pill_h = ui_dp_to_px(GFX_CHROME_SHELF_H, s);
+        if (pill_h > h) pill_h = h;
+        if (pill_h < 1) pill_h = 1;
+        int32_t item_w = ui_dp_to_px(40, s);
+        if (item_w > pill_h) item_w = pill_h;
+        int32_t gap = ui_dp_to_px(6, s);
+        int32_t pad_x = ui_dp_to_px(10, s);
+        int32_t btn_y = (pill_h - item_w) / 2;
+        if (btn_y < 0) btn_y = 0;
+        out->launcher = (shell_rect_t){ pad_x, btn_y, item_w, item_w };
+        int32_t ox = w - pad_x - item_w;
+        if (ox < pad_x + item_w) ox = pad_x + item_w;
+        if (ox + item_w > w) ox = (w > item_w) ? (w - item_w) : 0;
+        out->overview = (shell_rect_t){ ox, btn_y, item_w, item_w };
+        int32_t mid_left = pad_x + item_w + gap;
+        int32_t mid_right = ox - gap;
+        int32_t avail = mid_right - mid_left;
+        size_t cap = 0u;
+        if (avail >= item_w && item_w + gap > 0) {
+            cap = (size_t)((avail + gap) / (item_w + gap));
+        }
+        if (cap > 8u) cap = 8u;
+        if (cap > pinned_count) cap = pinned_count;
+        out->app_slots = cap;
+        for (size_t i = 0; i < cap; i++) {
+            out->apps[i] = (shell_rect_t){
+                mid_left + (int32_t)i * (item_w + gap), btn_y, item_w, item_w,
+            };
+        }
+    } else if (form == SHELL_FORM_COMPACT) {
+        int32_t item = ui_dp_to_px(44, s);
+        int32_t gap = ui_dp_to_px(4, s);
+        int32_t pad_y = ui_dp_to_px(10, s);
+        int32_t pad_x = (w - item) / 2;
+        if (pad_x < 0) pad_x = 0;
+        out->launcher = (shell_rect_t){ pad_x, pad_y, item, item };
+        int32_t ov_y = h - pad_y - item;
+        if (ov_y < 0) ov_y = 0;
+        out->overview = (shell_rect_t){ pad_x, ov_y, item, item };
+        int32_t split_y = h - pad_y - 2 * item - gap;
+        if (split_y < 0) split_y = 0;
+        out->split = (shell_rect_t){ pad_x, split_y, item, item };
+        int32_t base_y = pad_y + item + ui_dp_to_px(10, s);
+        int32_t limit = split_y - gap;
+        int32_t span = limit - base_y;
+        size_t cap = 0u;
+        if (span >= item && item + gap > 0) {
+            cap = (size_t)((span + gap) / (item + gap));
+        }
+        if (cap > 8u) cap = 8u;
+        if (cap > pinned_count) cap = pinned_count;
+        out->app_slots = cap;
+        for (size_t i = 0; i < cap; i++) {
+            out->apps[i] = (shell_rect_t){
+                pad_x, base_y + (int32_t)i * (item + gap), item, item,
+            };
+        }
+    } else {
+        /* Mobile dock lives on the bottom of the mobile_home surface. */
+        int32_t pad = ui_dp_to_px(16, s);
+        int32_t dock_h = ui_dp_to_px(72, s);
+        int32_t dock_y = h - dock_h - ui_dp_to_px(12, s);
+        if (dock_y < 0) dock_y = 0;
+        int32_t avail = w - 2 * pad;
+        if (avail < 1) avail = 1;
+        int32_t min_slot = ui_dp_to_px(56, s);
+        if (min_slot < 1) min_slot = 1;
+        int32_t max_total = avail / min_slot;
+        if (max_total < 1) max_total = 1;
+        size_t max_pinned = (max_total > 1) ? (size_t)(max_total - 1) : 0u;
+        size_t np = pinned_count;
+        if (np > max_pinned) np = max_pinned;
+        if (np > 8u) np = 8u;
+        int32_t total = (int32_t)(1u + np);
+        int32_t slot_w = avail / total;
+        if (slot_w < 1) slot_w = 1;
+        out->launcher = (shell_rect_t){ pad, dock_y, slot_w, dock_h };
+        out->app_slots = np;
+        for (size_t i = 0; i < np; i++) {
+            out->apps[i] = (shell_rect_t){
+                pad + (int32_t)(1u + i) * slot_w, dock_y, slot_w, dock_h,
+            };
+        }
+    }
+}
+
+void shell_layout_overview_grid(uint32_t overlay_w, uint32_t overlay_h,
+                                uint32_t scale_pct, shell_form_factor_t form,
+                                shell_overview_grid_t *out)
+{
+    (void)overlay_h;
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    uint32_t s = ui_clamp_scale_pct(scale_pct);
+    int32_t w = (overlay_w > 0u) ? (int32_t)overlay_w : 1;
+    int32_t pad = ui_dp_to_px(16, s);
+    int32_t cols = (form == SHELL_FORM_DESKTOP) ? 3
+                   : (form == SHELL_FORM_COMPACT ? 2 : 1);
+    int32_t gap = ui_dp_to_px(12, s);
+    int32_t avail = w - 2 * pad - (cols - 1) * gap;
+    int32_t card_w = (avail > 0) ? (avail / cols) : 1;
+    if (card_w < 1) card_w = 1;
+    out->x = pad;
+    out->y = ui_dp_to_px(56, s);
+    out->cols = cols;
+    out->gap = gap;
+    out->card_w = card_w;
+    out->card_h = ui_dp_to_px(120, s);
+}
+
+shell_rect_t shell_layout_overview_card(const shell_overview_grid_t *g, size_t idx)
+{
+    shell_rect_t r = { 0, 0, 0, 0 };
+    if (!g || g->cols <= 0) {
+        return r;
+    }
+    int32_t col = (int32_t)(idx % (size_t)g->cols);
+    int32_t row = (int32_t)(idx / (size_t)g->cols);
+    r.x = g->x + col * (g->card_w + g->gap);
+    r.y = g->y + row * (g->card_h + g->gap);
+    r.w = g->card_w;
+    r.h = g->card_h;
+    return r;
 }

@@ -41,6 +41,42 @@ typedef struct {
 } shell_rect_t;
 
 typedef struct {
+    int32_t x;
+    int32_t y;
+    int32_t cols;
+    int32_t rows;
+    int32_t cell_w;
+    int32_t cell_h;
+    int32_t visible_rows;
+    int32_t per_page;
+    int32_t page_count;
+    shell_rect_t grid_area;
+    shell_rect_t prev_btn;
+    shell_rect_t next_btn;
+    shell_rect_t page_label;
+    shell_rect_t power_btn;
+    shell_rect_t split_btn;
+    shell_rect_t terminal_btn;
+} shell_launcher_grid_t;
+
+typedef struct {
+    shell_rect_t launcher;
+    shell_rect_t overview;
+    shell_rect_t split;
+    shell_rect_t apps[8];
+    size_t app_slots;
+} shell_bar_slots_t;
+
+typedef struct {
+    int32_t x;
+    int32_t y;
+    int32_t cols;
+    int32_t gap;
+    int32_t card_w;
+    int32_t card_h;
+} shell_overview_grid_t;
+
+typedef struct {
     bool active;
     uint32_t width;
     uint32_t height;
@@ -93,6 +129,24 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
 /* Converts a surface spec into a wire create_layer_surface_v2 struct (for validation/tests). */
 void shell_layout_spec_to_wire_req(const shell_surface_spec_t *spec,
                                    wm_req_create_layer_surface_v2_t *out);
+
+/* Launcher grid pagination and footer button geometry shared by hit-testing and render. */
+void shell_layout_launcher_grid(uint32_t overlay_w, uint32_t overlay_h,
+                                uint32_t scale_pct, shell_form_factor_t form,
+                                size_t item_count, shell_launcher_grid_t *out);
+shell_rect_t shell_layout_launcher_cell(const shell_launcher_grid_t *g, size_t local_idx);
+
+/* Fixed application slots for Desktop Dock / Compact Rail / Mobile Dock.
+ * Mobile form expects the mobile_home surface dimensions. */
+void shell_layout_bar_slots(uint32_t width, uint32_t height, uint32_t scale_pct,
+                            shell_form_factor_t form, size_t pinned_count,
+                            shell_bar_slots_t *out);
+
+/* Overview window-card grid shared by hit-testing and render. */
+void shell_layout_overview_grid(uint32_t overlay_w, uint32_t overlay_h,
+                                uint32_t scale_pct, shell_form_factor_t form,
+                                shell_overview_grid_t *out);
+shell_rect_t shell_layout_overview_card(const shell_overview_grid_t *g, size_t idx);
 
 /* Memory budget tracker (double-buffered XRGB8888 = 2 * w * h * 4). */
 void shell_budget_init(shell_budget_t *b, uint64_t max_bytes);

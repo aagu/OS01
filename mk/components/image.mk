@@ -303,7 +303,7 @@ $(ROOTFS_INPUTS_STAMP): FORCE
 TESTD_TINYCC_ACTIVE := $(if $(and $(filter 1,$(OS01_TESTD)),$(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user))),1)
 TESTD_TINYCC_STAGE  := $(PKG_PKG_ROOT)/tinycc/tinycc
 
-ROOTFS_MANIFEST_DEPS := $(ROOTFS_INPUTS_STAMP) $(OS01_ROOT)/config/rootfs.mk $(OS01_ROOT)/config/profile \
+ROOTFS_MANIFEST_DEPS := $(ROOTFS_INPUTS_STAMP) $(OS01_ROOT)/config/rootfs.mk $(OS01_ROOT)/config/profile $(ROOTFS_DESKTOP_APP_DEPS) \
 		$(if $(strip $(WM_WALLPAPER_FILE)),$(WM_WALLPAPER_FILE)) \
 		$(if $(strip $(OS01_FONTS_DIR)),$(OS01_FONTS_DIR)/sans.ttf $(OS01_FONTS_DIR)/mono.ttf $(OS01_FONTS_DIR)/cjk.ttf $(OS01_FONTS_DIR)/icons.ttf $(OS01_FONTS_DIR)/LICENSE) \
 		$(USER_ARTIFACTS) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_LINUX_SMOKE_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/ospkg.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(SYSROOT_STAMP)) \

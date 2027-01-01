@@ -288,7 +288,7 @@ $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_shell-core-suite = $(GUI_COMMON_DIR)/app_cli.o $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/app_catalog.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_GFX_M3_OBJS) $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
+LINK_GROUP_shell-core-suite = $(GUI_COMMON_DIR)/app_cli.o $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/app_catalog.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_WM_SHELL_DIR)/shell_state.o $(GUI_GFX_M3_OBJS) $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
 LINK_LDFLAGS_shell-core-suite = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc
 
 # ── GUI-6F Files host objects & suite ─────────────────────────

@@ -15070,7 +15070,9 @@
       "trigger": "host runner invokes test_shell_layout_and_apps.elf",
       "assertions": [
         "wm_shell CLI parses --shell-fd/--seed/--dark/--probe and rejects --shell-fd + --socket conflict",
-        "shell_apps matches window titles and filters catalog entries across Desktop/Compact/Mobile",
+        "app_catalog parses installed descriptors, isolates bad files, rolls back on read/allocation failure and applies pin/default policy with user overrides",
+        "shell launcher results paginate across three forms and scales with search reset, keyboard page sync and shared draw/hit geometry",
+        "pinned dock/rail/mobile slots resolve stable app IDs for MRU activation and role shortcuts open a filtered Launcher or warn",
         "shell_layout generates Layer V2 specs passing wm_proto_validate_layer_v2 across all 3 form factors including Compact 769x432dp safe area",
         "shell_budget enforces 16 MiB cap and rolls back OOM reservations cleanly"
       ],

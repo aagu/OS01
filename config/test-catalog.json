@@ -12107,6 +12107,10 @@
       "link": "shell-core-suite",
       "framework": "none",
       "subcases": [
+        "catalog_launcher_pages",
+        "pinned_window_identity",
+        "role_candidates",
+        "refresh_pending_intent",
         "spawn_entry",
         "reap_app_failure",
         "catalog_files",
@@ -12114,7 +12118,6 @@
         "catalog_policy",
         "catalog_icons",
         "cli_privileged_fd_and_options",
-        "apps_catalog_matching_and_filtering",
         "three_form_factors_layer_v2_validation",
         "memory_budget_and_oom_rejection"
       ],

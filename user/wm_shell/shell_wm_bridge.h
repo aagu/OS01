@@ -1,6 +1,7 @@
 #ifndef OS01_WM_SHELL_BRIDGE_H
 #define OS01_WM_SHELL_BRIDGE_H
 
+#include "app_catalog.h"
 #include "desktop_config.h"
 #include "shell_cli.h"
 #include "shell_layout.h"
@@ -18,6 +19,7 @@ typedef struct {
     uint32_t surf_h[SHELL_SURFACE_COUNT];
 
     shell_state_t state;
+    app_catalog_t *catalog;
     shell_budget_t budget;
     shell_cli_config_t cfg;
     char resolved_socket[SHELL_SOCKET_MAX];

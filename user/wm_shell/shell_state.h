@@ -1,9 +1,9 @@
 #ifndef OS01_WM_SHELL_STATE_H
 #define OS01_WM_SHELL_STATE_H
 
+#include "app_catalog.h"
 #include "gfx_tokens.h"
 #include <ui/theme.h>
-#include "shell_apps.h"
 #include "shell_layout.h"
 #include "wm/wm_proto_wire_gen.h"
 
@@ -17,6 +17,8 @@
 #define SHELL_SNACKBAR_MAX       96u
 #define SHELL_POWER_CONFIRM_MS   3000ull
 #define SHELL_SNACKBAR_TTL_MS    3000ull
+#define SHELL_LAUNCHER_MAX_ITEMS 128u
+#define SHELL_ROLE_FILTER_MAX    32u
 
 /* Key constants matching OS01 / Linux input-event-codes (subset used by shell). */
 #define SHELL_KEY_ESC        1u
@@ -47,7 +49,7 @@ typedef struct {
     uint32_t target_handle;
     wm_shell_action_t wm_action;
     wm_req_shell_set_config_t wm_cfg;
-    shell_app_id_t app_id;
+    char app_id[WM_APP_ID_MAX];
 } shell_intent_t;
 
 typedef struct {
@@ -82,12 +84,19 @@ typedef struct {
     uint32_t focused_handle;
     bool compact_split;
     bool show_desktop_hidden;
-    wm_shell_window_info_t windows[WM_SHELL_MAX_WINDOWS];
+    wm_shell_window_info_v2_t windows[WM_SHELL_MAX_WINDOWS];
+
+    /* Application catalog (borrowed from bridge; not owned) */
+    app_catalog_t *catalog;
+    const app_entry_t *launcher_items[SHELL_LAUNCHER_MAX_ITEMS];
+    size_t launcher_item_count;
 
     /* Active overlay & sub-state */
     shell_overlay_kind_t active_overlay;
     shell_surface_spec_t overlay_spec;
     char search_query[SHELL_SEARCH_MAX];
+    char launcher_role_filter[SHELL_ROLE_FILTER_MAX];
+    uint32_t launcher_page;
     int32_t launcher_focus_idx;
     bool power_confirm_pending;
     uint64_t power_confirm_deadline_ms;
@@ -138,7 +147,19 @@ void shell_state_show_snackbar(shell_state_t *st, const char *msg, uint64_t now_
 /* Advances timers (snackbar expiry, 3s power confirm timeout). */
 void shell_state_tick(shell_state_t *st, uint64_t now_ms);
 
-/* Applies a WM_EVT_SHELL_WINDOW_LIST snapshot as single source of truth. */
+/* Binds the borrowed application catalog and rebuilds Launcher results/layout. */
+void shell_state_set_catalog(shell_state_t *st, app_catalog_t *catalog);
+
+/* Recomputes Launcher results and clamps focus/page indices. */
+void shell_state_rebuild_launcher(shell_state_t *st);
+
+/* Applies a WM_EVT_SHELL_WINDOW_LIST_V2 snapshot as single source of truth. */
+void shell_state_apply_window_list_v2(shell_state_t *st,
+                                      const wm_evt_shell_window_list_v2_t *hdr,
+                                      const wm_shell_window_info_v2_t *wins,
+                                      uint32_t count);
+
+/* Legacy v1 snapshot conversion: clears all application IDs. */
 void shell_state_apply_window_list(shell_state_t *st,
                                    const wm_evt_shell_window_list_t *hdr,
                                    const wm_shell_window_info_t *wins,
@@ -165,18 +186,9 @@ void shell_state_handle_key(shell_state_t *st, uint32_t keycode, uint32_t ascii,
 uint32_t shell_state_drain_intents(shell_state_t *st, shell_intent_t *out, uint32_t max_out);
 
 /* Helper: counts running NORMAL windows matching an app id. */
-uint32_t shell_state_count_app_windows(const shell_state_t *st, shell_app_id_t id);
+uint32_t shell_state_count_app_windows(const shell_state_t *st, const char *id);
 
 /* Shared geometry helpers (used identically by state hit-testing and render). */
-typedef struct {
-    int32_t x;
-    int32_t y;
-    int32_t cols;
-    int32_t rows;
-    int32_t cell_w;
-    int32_t cell_h;
-} shell_launcher_grid_t;
-
 shell_launcher_grid_t shell_geom_launcher_grid(const shell_state_t *st, size_t item_count);
 shell_rect_t shell_geom_launcher_cell(const shell_launcher_grid_t *g, size_t idx);
 shell_rect_t shell_geom_mobile_settings_btn(const shell_state_t *st);
