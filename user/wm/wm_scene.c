@@ -2736,10 +2736,16 @@ static void wm_key_suppressed_clear(wm_scene_t *scene, int slot)
     scene->suppressed_keys[slot >> 3] &= (uint8_t)~(1u << (slot & 7));
 }
 
-void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
+wm_win_handle_t wm_scene_key_target(const wm_scene_t *scene)
+{
+    if (!scene) return 0u;
+    return scene->keyboard_grab_win != 0u ? scene->keyboard_grab_win : scene->focused_win;
+}
+
+bool wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
 {
     if (!scene || !key) {
-        return;
+        return false;
     }
 
     int slot = wm_key_slot(key->physical_key);
@@ -2748,11 +2754,11 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
     if (key->action == WM_KEY_UP) {
         if (wm_key_suppressed_get(scene, slot)) {
             wm_key_suppressed_clear(scene, slot);
-            return;
+            return false;
         }
     } else if (key->action == WM_KEY_REPEAT) {
         if (wm_key_suppressed_get(scene, slot)) {
-            return;
+            return false;
         }
     }
 
@@ -2767,7 +2773,7 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
         if (scene->pointer_grab_win != 0 || scene->keyboard_grab_win != 0) {
             wm_scene_release_all_grabs(scene);
             wm_key_suppressed_set(scene, slot);
-            return;
+            return false;
         }
     }
 
@@ -2783,18 +2789,18 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
             scene->ops.on_scale_request(scene->ops_ctx,
                                         wm_scale_step(scene->scale_pct, 1));
             wm_key_suppressed_set(scene, slot);
-            return;
+            return false;
         }
         if (is_minus) {
             scene->ops.on_scale_request(scene->ops_ctx,
                                         wm_scale_step(scene->scale_pct, -1));
             wm_key_suppressed_set(scene, slot);
-            return;
+            return false;
         }
         if (is_zero) {
             scene->ops.on_scale_request(scene->ops_ctx, WM_SCALE_PCT_100);
             wm_key_suppressed_set(scene, slot);
-            return;
+            return false;
         }
     }
 
@@ -2883,7 +2889,7 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
 
         if (consumed) {
             wm_key_suppressed_set(scene, slot);
-            return;
+            return false;
         }
     }
 
@@ -2891,12 +2897,14 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
                                  ? scene->keyboard_grab_win
                                  : scene->focused_win;
     if (target == 0 || !scene->ops.emit_key) {
-        return;
+        return false;
     }
     wm_window_t *w = wm_scene_get_window(scene, target);
     if (w) {
         scene->ops.emit_key(scene->ops_ctx, w, key);
+        return true;
     }
+    return false;
 }
 
 int wm_scene_set_window_cursor(wm_scene_t *scene, wm_win_handle_t h,

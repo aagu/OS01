@@ -15,6 +15,7 @@
 
 #include <gfx.h>
 #include <input/device.h>
+#include <input/repeat.h>
 #include <uapi/fb.h>
 #include <uapi/mouse.h>
 #include <wm/wm_proto.h>
@@ -26,7 +27,8 @@
 #include "wm_control.h"
 
 #define WM_TIMER_FRAME  1u
-#define WM_TIMER_PS2    2u
+#define WM_TIMER_PS2        2u
+#define WM_TIMER_KEY_REPEAT 3u
 
 #define WM_UDATA_LISTEN ((void *)(uintptr_t)0xFFFF0001u)
 #define WM_UDATA_KBD    ((void *)(uintptr_t)0xFFFF0002u)
@@ -208,9 +210,16 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     rename(tmp_path, final_path);
 }
 
+typedef struct {
+    wm_scene_t           *scene;
+    input_repeat_state_t *repeat;
+    wm_win_handle_t      *repeat_target;
+    uint64_t              now_ms;
+} wm_kbd_ctx_t;
+
 static void on_input_key(const input_key_event_t *kev, void *userdata)
 {
-    wm_scene_t *scene = (wm_scene_t *)userdata;
+    wm_kbd_ctx_t *kctx = (wm_kbd_ctx_t *)userdata;
     wm_evt_key_t out = {
         .physical_key = kev->physical_key,
         .modifiers = kev->modifiers,
@@ -218,12 +227,17 @@ static void on_input_key(const input_key_event_t *kev, void *userdata)
         .action = (uint32_t)kev->action,
         .reserved = 0,
     };
-    wm_scene_handle_key(scene, &out);
+    bool delivered = wm_scene_handle_key(kctx->scene, &out);
+    input_repeat_on_key(kctx->repeat, kev, kctx->now_ms, delivered);
+    *kctx->repeat_target = kctx->repeat->active
+        ? wm_scene_key_target(kctx->scene)
+        : 0u;
 }
 
-static void drain_keyboard(int kbd_fd, input_ps2_state_t *ps2, wm_scene_t *scene)
+static void drain_keyboard(int kbd_fd, input_ps2_state_t *ps2, wm_kbd_ctx_t *kctx)
 {
-    (void)input_dev_drain_keyboard(kbd_fd, ps2, monotonic_ms(), on_input_key, scene);
+    kctx->now_ms = monotonic_ms();
+    (void)input_dev_drain_keyboard(kbd_fd, ps2, kctx->now_ms, on_input_key, kctx);
 }
 
 typedef struct {
@@ -704,6 +718,19 @@ int main(int argc, char **argv)
     const uint64_t frame_interval_ms = 16ull;
     uint64_t last_present_ms = monotonic_ms();
     bool render_pending = false;
+    input_repeat_state_t key_repeat;
+    input_repeat_init(&key_repeat,
+                      INPUT_REPEAT_DEFAULT_DELAY_MS,
+                      INPUT_REPEAT_DEFAULT_INTERVAL_MS);
+    wm_win_handle_t key_repeat_target = 0u;
+    bool key_repeat_timer_armed = false;
+    uint64_t key_repeat_armed_deadline_ms = 0u;
+    wm_kbd_ctx_t kbd_ctx = {
+        .scene = &srv.scene,
+        .repeat = &key_repeat,
+        .repeat_target = &key_repeat_target,
+    };
+
     bool frame_timer_armed = false;
     bool ps2_timer_armed = false;
     bool stop_requested = false;
@@ -711,7 +738,7 @@ int main(int argc, char **argv)
     while (!stop_requested) {
         struct kevent changes[WM_MAX_CHANGES];
         struct kevent events[WM_MAX_EVENTS];
-        int nchanges = wm_kq_sync_clients(&srv, changes, (int)WM_MAX_CHANGES - 2);
+        int nchanges = wm_kq_sync_clients(&srv, changes, (int)WM_MAX_CHANGES - 3);
 
         /* On-demand oneshot frame pacing timer (zero idle wakeups). */
         if (render_pending && !frame_timer_armed) {
@@ -749,6 +776,28 @@ int main(int argc, char **argv)
             ps2_timer_armed = false;
         }
 
+        if (key_repeat.active && wm_scene_key_target(&srv.scene) != key_repeat_target) {
+            input_repeat_cancel(&key_repeat);
+            key_repeat_target = 0u;
+        }
+        if (key_repeat.active) {
+            if (!key_repeat_timer_armed ||
+                key_repeat_armed_deadline_ms != key_repeat.next_fire_ms) {
+                uint64_t rem = 0u;
+                (void)input_repeat_next_timeout_ms(&key_repeat, monotonic_ms(), &rem);
+                if (rem == 0u) rem = 1u;
+                EV_SET(&changes[nchanges++], WM_TIMER_KEY_REPEAT, EVFILT_TIMER,
+                       EV_ADD | EV_ONESHOT, 0, (intptr_t)rem, NULL);
+                key_repeat_timer_armed = true;
+                key_repeat_armed_deadline_ms = key_repeat.next_fire_ms;
+            }
+        } else if (key_repeat_timer_armed) {
+            EV_SET(&changes[nchanges++], WM_TIMER_KEY_REPEAT, EVFILT_TIMER,
+                   EV_DELETE, 0, 0, NULL);
+            key_repeat_timer_armed = false;
+            key_repeat_armed_deadline_ms = 0u;
+        }
+
         int nev = kevent(kq, nchanges > 0 ? changes : NULL, nchanges,
                          events, (int)WM_MAX_EVENTS, NULL);
         if (nev < 0) {
@@ -760,6 +809,7 @@ int main(int argc, char **argv)
 
         loop_wakes++;
         bool immediate_present = false;
+        bool repeat_timer_fired = false;
 
         for (int ei = 0; ei < nev; ++ei) {
             const struct kevent *ev = &events[ei];
@@ -783,6 +833,10 @@ int main(int argc, char **argv)
                     immediate_present = true;
                 } else if (ev->ident == WM_TIMER_PS2) {
                     ps2_timer_armed = false;
+                } else if (ev->ident == WM_TIMER_KEY_REPEAT) {
+                    key_repeat_timer_armed = false;
+                    key_repeat_armed_deadline_ms = 0u;
+                    repeat_timer_fired = true;
                 }
                 continue;
             }
@@ -791,7 +845,7 @@ int main(int argc, char **argv)
             } else if (ev->udata == WM_UDATA_TCP_LISTEN) {
                 wm_server_accept_tcp_pending(&srv);
             } else if (ev->udata == WM_UDATA_KBD) {
-                drain_keyboard(kbd_fd, &ps2, &srv.scene);
+                drain_keyboard(kbd_fd, &ps2, &kbd_ctx);
                 immediate_present = true;
             } else if (ev->udata == WM_UDATA_MOUSE) {
                 drain_mouse(mouse_fd, &srv.scene);
@@ -828,6 +882,28 @@ int main(int argc, char **argv)
 
         if (stop_requested) {
             break;
+        }
+
+        if (key_repeat.active && wm_scene_key_target(&srv.scene) != key_repeat_target) {
+            input_repeat_cancel(&key_repeat);
+            key_repeat_target = 0u;
+        }
+        if (repeat_timer_fired && key_repeat.active) {
+            input_key_event_t rep_ev;
+            if (input_repeat_tick(&key_repeat, monotonic_ms(), ps2.modifiers, &rep_ev)) {
+                wm_evt_key_t out = {
+                    .physical_key = rep_ev.physical_key,
+                    .modifiers = rep_ev.modifiers,
+                    .codepoint = rep_ev.codepoint,
+                    .action = WM_KEY_REPEAT,
+                    .reserved = 0,
+                };
+                if (!wm_scene_handle_key(&srv.scene, &out)) {
+                    input_repeat_cancel(&key_repeat);
+                    key_repeat_target = 0u;
+                }
+                immediate_present = true;
+            }
         }
 
         /* Clients may be blocked in a synchronous roundtrip (e.g. the
@@ -876,6 +952,7 @@ int main(int argc, char **argv)
         }
     }
 
+    input_repeat_cancel(&key_repeat);
     if (tc_fd >= 0) {
         close(tc_fd);
     }

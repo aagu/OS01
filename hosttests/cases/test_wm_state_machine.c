@@ -350,7 +350,49 @@ HOST_CASE(wm_state_machine, fullscreen_zorder_vs_top_and_overlay, NULL,
           test_fullscreen_zorder_vs_top_and_overlay, NULL);
 HOST_CASE(wm_state_machine, minimized_orthogonality_and_rejects, NULL,
           test_minimized_orthogonality_and_rejects, NULL);
+static void test_key_target_focus_grab_and_destroy_transitions(void)
+{
+    TEST_SUITE("wm_scene_key_target across focus, keyboard grab, minimize & destroy");
+    assert_eq(wm_scene_key_target(NULL), 0u);
+
+    wm_scene_t sc;
+    sm_capture_t cap;
+    init_scene(&sc, &cap, 1280, 720);
+    assert_eq(wm_scene_key_target(&sc), 0u);
+
+    wm_window_t *w1 = wm_scene_create_window(
+        &sc, 1, 10, 300, 200,
+        WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE, "W1");
+    wm_window_t *w2 = wm_scene_create_window(
+        &sc, 2, 11, 300, 200,
+        WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE, "W2");
+    wm_scene_mark_mapped(&sc, w1->handle);
+    wm_scene_mark_mapped(&sc, w2->handle);
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+
+    /* Keyboard grab on w2 keeps w2 as key target; focus switch to w1 releases grab and updates target. */
+    assert_eq(wm_scene_request_grab(&sc, w2->handle, WM_GRAB_KEYBOARD, 0), 0);
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+    wm_scene_set_focus(&sc, w1->handle);
+    assert_eq(sc.keyboard_grab_win, 0u);
+    assert_eq(wm_scene_key_target(&sc), w1->handle);
+
+    /* When keyboard_grab_win differs from focused_win, grab window takes precedence. */
+    sc.keyboard_grab_win = w2->handle;
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+    wm_scene_release_all_grabs(&sc);
+    assert_eq(wm_scene_key_target(&sc), w1->handle);
+
+    /* Destroying focused window updates key target to remaining window, then 0. */
+    wm_scene_destroy_window(&sc, w1->handle);
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+    wm_scene_destroy_window(&sc, w2->handle);
+    assert_eq(wm_scene_key_target(&sc), 0u);
+}
+
 HOST_CASE(wm_state_machine, cycle_focus_and_show_desktop_and_narrow_wa, NULL,
           test_cycle_focus_and_show_desktop_and_narrow_wa, NULL);
+HOST_CASE(wm_state_machine, key_target_focus_grab_and_destroy_transitions, NULL,
+          test_key_target_focus_grab_and_destroy_transitions, NULL);
 
 HOST_CASE_MAIN("hosttests")
