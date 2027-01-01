@@ -9,6 +9,7 @@
  */
 
 #include "test_framework.h"
+#include <errno.h>
 #include <memory/pt_tree.h>
 
 #include <stdint.h>
@@ -27,6 +28,10 @@ struct fake_pt_env {
     uint64_t *tables[MAX_FAKE_TABLES];
     bool      allocated[MAX_FAKE_TABLES];
     int       alloc_count;
+    int       alloc_calls;
+    int       fail_alloc_at;         /* 1-based alloc_calls to return 0 (OOM) */
+    int       fail_created_at_level; /* level (1..3) to fail on_child_table_created */
+    int       created_by_level[4];
     int       free_count_by_level[4];
     int       l3_leaf_count;
     int       l2_huge_count;
@@ -36,7 +41,7 @@ struct fake_pt_env {
     uint64_t  last_huge_va;
 };
 
-static uint64_t fake_alloc_table(struct fake_pt_env *env)
+static uint64_t fake_alloc_table_raw(struct fake_pt_env *env)
 {
     for (int i = 1; i < MAX_FAKE_TABLES; i++) {
         if (!env->allocated[i]) {
@@ -46,6 +51,32 @@ static uint64_t fake_alloc_table(struct fake_pt_env *env)
             return (uint64_t)i << 12;
         }
     }
+    return 0;
+}
+
+static uint64_t fake_ops_alloc_table(void *ctx, unsigned level)
+{
+    (void)level;
+    struct fake_pt_env *env = (struct fake_pt_env *)ctx;
+    env->alloc_calls++;
+    if (env->fail_alloc_at > 0 && env->alloc_calls == env->fail_alloc_at)
+        return 0;
+    return fake_alloc_table_raw(env);
+}
+
+static uint64_t fake_make_table_pte(uint64_t child_pa, unsigned level)
+{
+    (void)level;
+    return child_pa | FAKE_VALID;
+}
+
+static int fake_on_child_table_created(void *ctx, unsigned level, uint64_t child_pa)
+{
+    (void)child_pa;
+    struct fake_pt_env *env = (struct fake_pt_env *)ctx;
+    env->created_by_level[level]++;
+    if (env->fail_created_at_level > 0 && (int)level == env->fail_created_at_level)
+        return -EIO;
     return 0;
 }
 
@@ -116,15 +147,38 @@ static void fake_on_l2_huge(void *ctx, uint64_t va, uint64_t *pte_slot)
     env->last_huge_va = va;
 }
 
+static int fake_lockstep_l3_copy(void *ctx, uint64_t va,
+                                 uint64_t *parent_pte, uint64_t *child_pte)
+{
+    struct fake_pt_env *env = (struct fake_pt_env *)ctx;
+    *child_pte = *parent_pte;
+    env->l3_leaf_count++;
+    env->last_leaf_va = va;
+    return 0;
+}
+
+static int fake_lockstep_l2_huge_copy(void *ctx, uint64_t va,
+                                      uint64_t *parent_pte, uint64_t *child_pte)
+{
+    struct fake_pt_env *env = (struct fake_pt_env *)ctx;
+    *child_pte = *parent_pte;
+    env->l2_huge_count++;
+    env->last_huge_va = va;
+    return 0;
+}
+
 static const struct pt_tree_ops g_fake_ops = {
-    .is_table        = fake_is_table,
-    .is_l2_huge_leaf = fake_is_l2_huge,
-    .table_pa        = fake_table_pa,
-    .pa_to_va        = fake_pa_to_va,
-    .is_leaf_present = fake_is_leaf_present,
-    .free_table      = fake_free_table,
-    .sync_stores     = fake_sync_stores,
-    .user_l0_limit   = 256,
+    .is_table               = fake_is_table,
+    .is_l2_huge_leaf        = fake_is_l2_huge,
+    .table_pa               = fake_table_pa,
+    .pa_to_va               = fake_pa_to_va,
+    .is_leaf_present        = fake_is_leaf_present,
+    .make_table_pte         = fake_make_table_pte,
+    .alloc_table            = fake_ops_alloc_table,
+    .free_table             = fake_free_table,
+    .on_child_table_created = fake_on_child_table_created,
+    .sync_stores            = fake_sync_stores,
+    .user_l0_limit          = 256,
 };
 
 static void test_teardown_empty_root(void)
@@ -148,9 +202,9 @@ static void test_teardown_sparse_huge_protnone_and_kernel_guard(void)
     memset(root, 0, sizeof(root));
 
     /* Populate user entry at L0=1, L1=2, L2=3 (4K leaves) and L2=4 (2M huge leaf). */
-    uint64_t l1_pa = fake_alloc_table(&env);
-    uint64_t l2_pa = fake_alloc_table(&env);
-    uint64_t l3_pa = fake_alloc_table(&env);
+    uint64_t l1_pa = fake_alloc_table_raw(&env);
+    uint64_t l2_pa = fake_alloc_table_raw(&env);
+    uint64_t l3_pa = fake_alloc_table_raw(&env);
     root[1] = l1_pa | FAKE_VALID;
     fake_pa_to_va(&env, l1_pa)[2] = l2_pa | FAKE_VALID;
     fake_pa_to_va(&env, l2_pa)[3] = l3_pa | FAKE_VALID;
@@ -185,7 +239,119 @@ static void test_teardown_sparse_huge_protnone_and_kernel_guard(void)
     assert_eq(root[256], 0xDEADB000ULL | FAKE_VALID);
 }
 
+static void build_sample_parent_tree(struct fake_pt_env *env, uint64_t *parent_root)
+{
+    uint64_t l1_pa = fake_alloc_table_raw(env);
+    uint64_t l2_pa = fake_alloc_table_raw(env);
+    uint64_t l3_pa = fake_alloc_table_raw(env);
+    parent_root[1] = l1_pa | FAKE_VALID;
+    fake_pa_to_va(env, l1_pa)[2] = l2_pa | FAKE_VALID;
+    fake_pa_to_va(env, l2_pa)[3] = l3_pa | FAKE_VALID;
+    fake_pa_to_va(env, l2_pa)[4] = 0x400000ULL | FAKE_VALID | FAKE_HUGE;
+
+    uint64_t *l3 = fake_pa_to_va(env, l3_pa);
+    l3[5] = 0x10000ULL | FAKE_VALID;
+    l3[9] = 0x20000ULL | FAKE_PROTNONE;
+
+    /* Kernel half sentinel must not be visited or cloned. */
+    parent_root[256] = 0xCAFE0000ULL | FAKE_VALID;
+}
+
+static void test_lockstep_clone_and_huge_leaf(void)
+{
+    struct fake_pt_env env;
+    memset(&env, 0, sizeof(env));
+    uint64_t parent_root[PT_TREE_ENTRIES];
+    uint64_t child_root[PT_TREE_ENTRIES];
+    memset(parent_root, 0, sizeof(parent_root));
+    memset(child_root, 0, sizeof(child_root));
+
+    build_sample_parent_tree(&env, parent_root);
+    assert_eq(env.alloc_count, 3);
+
+    int rc = pt_tree_walk_lockstep(parent_root, child_root, &g_fake_ops,
+                                   fake_lockstep_l3_copy,
+                                   fake_lockstep_l2_huge_copy, &env);
+    assert_eq(rc, 0);
+    assert_eq(env.alloc_count, 6);
+    assert_eq(env.created_by_level[1], 1);
+    assert_eq(env.created_by_level[2], 1);
+    assert_eq(env.created_by_level[3], 1);
+    assert_eq(env.l3_leaf_count, 2);
+    assert_eq(env.l2_huge_count, 1);
+    assert_eq(env.sync_count, 1);
+    assert_eq(child_root[256], 0ULL);
+
+    /* Verify cloned child tree contents directly. */
+    uint64_t *cl1 = fake_pa_to_va(&env, fake_table_pa(child_root[1]));
+    uint64_t *cl2 = fake_pa_to_va(&env, fake_table_pa(cl1[2]));
+    uint64_t *cl3 = fake_pa_to_va(&env, fake_table_pa(cl2[3]));
+    assert_eq(cl2[4], 0x400000ULL | FAKE_VALID | FAKE_HUGE);
+    assert_eq(cl3[5], 0x10000ULL | FAKE_VALID);
+    assert_eq(cl3[9], 0x20000ULL | FAKE_PROTNONE);
+
+    /* Teardown both trees: zero leaked tables. */
+    pt_tree_teardown_user(child_root, &g_fake_ops, NULL, NULL, &env);
+    pt_tree_teardown_user(parent_root, &g_fake_ops, NULL, NULL, &env);
+    assert_eq(env.alloc_count, 0);
+}
+
+static void test_lockstep_alloc_oom_rollback(void)
+{
+    struct fake_pt_env env;
+    memset(&env, 0, sizeof(env));
+    uint64_t parent_root[PT_TREE_ENTRIES];
+    uint64_t child_root[PT_TREE_ENTRIES];
+    memset(parent_root, 0, sizeof(parent_root));
+    memset(child_root, 0, sizeof(child_root));
+
+    build_sample_parent_tree(&env, parent_root);
+    /* Fail the 3rd child table allocation (L3). */
+    env.fail_alloc_at = 3;
+
+    int rc = pt_tree_walk_lockstep(parent_root, child_root, &g_fake_ops,
+                                   fake_lockstep_l3_copy,
+                                   fake_lockstep_l2_huge_copy, &env);
+    assert_eq(rc, -ENOMEM);
+    assert_eq(env.alloc_count, 5); /* 3 parent + 2 child (L1, L2) */
+
+    /* Teardown child reclaims L1 and L2 cleanly with zero leak. */
+    pt_tree_teardown_user(child_root, &g_fake_ops, NULL, NULL, &env);
+    assert_eq(env.alloc_count, 3);
+    pt_tree_teardown_user(parent_root, &g_fake_ops, NULL, NULL, &env);
+    assert_eq(env.alloc_count, 0);
+}
+
+static void test_lockstep_on_child_table_created_failure_rollback(void)
+{
+    struct fake_pt_env env;
+    memset(&env, 0, sizeof(env));
+    uint64_t parent_root[PT_TREE_ENTRIES];
+    uint64_t child_root[PT_TREE_ENTRIES];
+    memset(parent_root, 0, sizeof(parent_root));
+    memset(child_root, 0, sizeof(child_root));
+
+    build_sample_parent_tree(&env, parent_root);
+    /* Fail on_child_table_created at L3 after child L3 is linked. */
+    env.fail_created_at_level = 3;
+
+    int rc = pt_tree_walk_lockstep(parent_root, child_root, &g_fake_ops,
+                                   fake_lockstep_l3_copy,
+                                   fake_lockstep_l2_huge_copy, &env);
+    assert_eq(rc, -EIO);
+    assert_eq(env.alloc_count, 6); /* 3 parent + 3 child (L1, L2, L3 linked) */
+
+    /* Teardown child reclaims L3, L2, and L1 with zero leak. */
+    pt_tree_teardown_user(child_root, &g_fake_ops, NULL, NULL, &env);
+    assert_eq(env.alloc_count, 3);
+    pt_tree_teardown_user(parent_root, &g_fake_ops, NULL, NULL, &env);
+    assert_eq(env.alloc_count, 0);
+}
+
 HOST_CASE(pt_tree, test_teardown_empty_root, NULL, test_teardown_empty_root, NULL);
 HOST_CASE(pt_tree, test_teardown_sparse_huge_protnone_and_kernel_guard, NULL, test_teardown_sparse_huge_protnone_and_kernel_guard, NULL);
+HOST_CASE(pt_tree, test_lockstep_clone_and_huge_leaf, NULL, test_lockstep_clone_and_huge_leaf, NULL);
+HOST_CASE(pt_tree, test_lockstep_alloc_oom_rollback, NULL, test_lockstep_alloc_oom_rollback, NULL);
+HOST_CASE(pt_tree, test_lockstep_on_child_table_created_failure_rollback, NULL, test_lockstep_on_child_table_created_failure_rollback, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
