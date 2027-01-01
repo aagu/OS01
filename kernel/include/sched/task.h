@@ -121,6 +121,9 @@ typedef struct mm_struct
 
     // ── AArch64 maps/VM-edit synchronization (lifecycle-2 §4) ──
     bool maps_edit_active;
+    // Architecture-managed ASID (AArch64 TTBR0_EL1 ASID, 0 if unassigned).
+    // Lives inside the 7-byte alignment hole before resident_bytes (zero growth).
+    uint16_t arch_asid;
 
     // ── Resident RAM accounting (RSS 1) ───────────────────────
     // Total resident user RAM in bytes (4 KiB / 2 MiB normal pages,
@@ -130,6 +133,13 @@ typedef struct mm_struct
     // task_list_lock without taking mm->lock.
     uint64_t resident_bytes;
 } mm_t;
+
+_Static_assert(__builtin_offsetof(mm_t, arch_asid) + sizeof(uint16_t) <=
+               __builtin_offsetof(mm_t, resident_bytes),
+               "mm_t.arch_asid must fit in alignment hole before resident_bytes");
+_Static_assert(__builtin_offsetof(mm_t, resident_bytes) ==
+               __builtin_offsetof(mm_t, maps_edit_active) + 8,
+               "mm_t.arch_asid must not grow mm_t");
 
 #include <memory/mm_rss.h>
 
