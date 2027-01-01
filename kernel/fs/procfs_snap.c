@@ -50,17 +50,7 @@
 #include <sched/task.h>
 #include <memory/mm_rss.h>
 #include <sched/accounting.h>
-
-struct sched_cpu_capacity_info {
-    uint32_t online;
-    uint32_t capacity;
-    uint32_t tier;
-    uint32_t arch_id;
-};
-extern bool sched_is_asymmetric(void);
-extern uint32_t sched_capacity_max(void);
-extern uint32_t sched_capacity_min(void);
-extern int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out);
+#include <sched/capacity_types.h>
 #include <arch/thermal.h>
 #include <arch/clocksource.h>
 #include <arch/spinlock.h>

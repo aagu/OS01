@@ -149,6 +149,22 @@ static void test_three_tier_and_offline(void)
     /* Unfinalized / zero-capacity fallback clamps to SCHED_CAPACITY_SCALE. */
     g_cpus[0].cpu_capacity = 0u;
     assert_eq(sched_cpu_capacity(0u), SCHED_CAPACITY_SCALE);
+
+    /* Partial boot: offline CPU still holding default raw 1024 must NOT skew
+     * normalization of online Sky1 cores (900 -> 1024, 340 -> 386). */
+    reset_cpus(3u);
+    sched_cpu_capacity_set_raw(0u, aarch64_midr_raw_capacity(midr_a720), midr_a720);
+    sched_cpu_capacity_set_raw(1u, aarch64_midr_raw_capacity(midr_a520), midr_a520);
+    g_cpus[2].online = 0u;
+    g_cpus[2].cpu_capacity = SCHED_CAPACITY_SCALE;
+
+    sched_capacity_finalize(3u);
+    assert_true(sched_is_asymmetric());
+    assert_eq(sched_capacity_max(), 1024u);
+    assert_eq(sched_capacity_min(), 386u);
+    assert_eq(sched_cpu_capacity(0u), 1024u);
+    assert_eq(sched_cpu_capacity(1u), 386u);
+    assert_eq(sched_cpu_capacity(2u), SCHED_CAPACITY_SCALE);
 }
 
 /* M1/M2: Exhaustive oscillation-freedom and asymmetry checks on sched_should_pull(). */

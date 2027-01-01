@@ -59,8 +59,6 @@ struct tss_struct;
 struct sched_balance_cand {
     uint32_t cpu;
     uint32_t nr;
-    uint32_t cap;
-    uint32_t _pad;
     uint64_t load;
 };
 

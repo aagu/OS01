@@ -15,17 +15,11 @@
 #include <stdint.h>
 #include <percpu/percpu.h>
 #include <lib/cpumask.h>
+#include <sched/capacity_types.h>
 
 #define SCHED_CAPACITY_SHIFT  10u
 #define SCHED_CAPACITY_SCALE  (1u << SCHED_CAPACITY_SHIFT) /* 1024 */
 #define SCHED_CAPACITY_MIN    1u
-
-enum sched_cpu_tier {
-    SCHED_CPU_TIER_SYM    = 0, /* Symmetric topology (min_cap == max_cap) */
-    SCHED_CPU_TIER_LITTLE = 1, /* cap < 512  (e.g., Cortex-A520: 386) */
-    SCHED_CPU_TIER_MID    = 2, /* 512 <= cap < 768 */
-    SCHED_CPU_TIER_BIG    = 3, /* cap >= 768 (e.g., Cortex-A720: 1024) */
-};
 
 static inline uint32_t sched_cpu_capacity_of(const percpu_t *cpu)
 {
@@ -99,6 +93,66 @@ static inline bool sched_should_pull(uint32_t dst_nr, uint32_t dst_cap,
  *        lock-free CAS advance (preserves concurrent spread in aarch64_user_pick_cpu).
  *      - rr_cursor == NULL: caller_cpu wins for locality, else lowest cpu_id.
  * Returns ncpus if no eligible CPU exists. */
+static inline unsigned sched_scan_best_cpu(const percpu_t *base,
+                                           uint32_t ncpus,
+                                           const cpumask_t *allowed,
+                                           bool allow_all,
+                                           bool require_ipi_ready,
+                                           uint32_t start,
+                                           bool prefer_caller,
+                                           uint32_t caller_cpu)
+{
+    unsigned best = ncpus;
+    bool best_idle = false;
+    uint32_t best_cap = 0u;
+    uint64_t best_load = UINT64_MAX;
+
+    for (uint32_t off = 0u; off < ncpus; off++) {
+        uint32_t i = (start + off) % ncpus;
+        if (!allow_all && !cpumask_test(i, allowed))
+            continue;
+        if (!__atomic_load_n(&base[i].online, __ATOMIC_ACQUIRE) ||
+            !__atomic_load_n(&base[i].scheduler_ok, __ATOMIC_ACQUIRE))
+            continue;
+        if (require_ipi_ready &&
+            !__atomic_load_n(&base[i].ipi_ready, __ATOMIC_ACQUIRE))
+            continue;
+
+        uint32_t nr = __atomic_load_n(&base[i].nr_running, __ATOMIC_RELAXED);
+        uint32_t cap = sched_cpu_capacity_of(&base[i]);
+        bool is_idle = (nr == 0u);
+        bool is_caller = prefer_caller && (i == caller_cpu);
+
+        if (best == ncpus) {
+            best = i;
+            best_idle = is_idle;
+            best_cap = cap;
+            best_load = is_idle
+                ? 0u
+                : sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
+        } else if (is_idle) {
+            if (!best_idle || cap > best_cap ||
+                (cap == best_cap && is_caller)) {
+                best = i;
+                best_idle = true;
+                best_cap = cap;
+                best_load = 0u;
+            }
+        } else if (!best_idle) {
+            uint64_t load = sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
+            if (load < best_load ||
+                (load == best_load && cap > best_cap) ||
+                (load == best_load && cap == best_cap && is_caller)) {
+                best = i;
+                best_cap = cap;
+                best_load = load;
+            }
+        }
+    }
+
+    return best;
+}
+
 static inline unsigned sched_pick_cpu_for_mask(uint32_t ncpus,
                                                const cpumask_t *allowed,
                                                bool allow_all,
@@ -115,52 +169,9 @@ static inline unsigned sched_pick_cpu_for_mask(uint32_t ncpus,
     if (rr_cursor != NULL) {
         for (;;) {
             uint32_t cur = __atomic_load_n(rr_cursor, __ATOMIC_RELAXED);
-            uint32_t start = cur % ncpus;
-            unsigned best = ncpus;
-            bool best_idle = false;
-            uint32_t best_cap = 0u;
-            uint64_t best_load = UINT64_MAX;
-
-            for (uint32_t off = 0u; off < ncpus; off++) {
-                uint32_t i = (start + off) % ncpus;
-                if (!allow_all && !cpumask_test(i, allowed))
-                    continue;
-                if (!__atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) ||
-                    !__atomic_load_n(&percpu_data[i].scheduler_ok, __ATOMIC_ACQUIRE))
-                    continue;
-                if (require_ipi_ready &&
-                    !__atomic_load_n(&percpu_data[i].ipi_ready, __ATOMIC_ACQUIRE))
-                    continue;
-
-                uint32_t nr = __atomic_load_n(&percpu_data[i].nr_running,
-                                              __ATOMIC_RELAXED);
-                uint32_t cap = sched_cpu_capacity_of(&percpu_data[i]);
-                bool is_idle = (nr == 0u);
-
-                if (best == ncpus) {
-                    best = i;
-                    best_idle = is_idle;
-                    best_cap = cap;
-                    best_load = is_idle
-                        ? 0u
-                        : sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
-                } else if (is_idle) {
-                    if (!best_idle || cap > best_cap) {
-                        best = i;
-                        best_idle = true;
-                        best_cap = cap;
-                        best_load = 0u;
-                    }
-                } else if (!best_idle) {
-                    uint64_t load = sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
-                    if (load < best_load || (load == best_load && cap > best_cap)) {
-                        best = i;
-                        best_cap = cap;
-                        best_load = load;
-                    }
-                }
-            }
-
+            unsigned best = sched_scan_best_cpu(base, ncpus, allowed, allow_all,
+                                                require_ipi_ready,
+                                                cur % ncpus, false, 0u);
             if (best >= ncpus)
                 return ncpus;
 
@@ -173,71 +184,14 @@ static inline unsigned sched_pick_cpu_for_mask(uint32_t ncpus,
         }
     }
 
-    unsigned best = ncpus;
-    bool best_idle = false;
-    uint32_t best_cap = 0u;
-    uint64_t best_load = UINT64_MAX;
-
-    for (uint32_t i = 0u; i < ncpus; i++) {
-        if (!allow_all && !cpumask_test(i, allowed))
-            continue;
-        if (!__atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) ||
-            !__atomic_load_n(&percpu_data[i].scheduler_ok, __ATOMIC_ACQUIRE))
-            continue;
-        if (require_ipi_ready &&
-            !__atomic_load_n(&percpu_data[i].ipi_ready, __ATOMIC_ACQUIRE))
-            continue;
-
-        uint32_t nr = __atomic_load_n(&percpu_data[i].nr_running,
-                                      __ATOMIC_RELAXED);
-        uint32_t cap = sched_cpu_capacity_of(&percpu_data[i]);
-        bool is_idle = (nr == 0u);
-
-        if (best == ncpus) {
-            best = i;
-            best_idle = is_idle;
-            best_cap = cap;
-            best_load = is_idle
-                ? 0u
-                : sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
-        } else if (is_idle) {
-            if (!best_idle || cap > best_cap ||
-                (cap == best_cap && i == caller_cpu)) {
-                best = i;
-                best_idle = true;
-                best_cap = cap;
-                best_load = 0u;
-            }
-        } else if (!best_idle) {
-            uint64_t load = sched_cpu_load_per_cap((uint64_t)nr + 1ULL, cap);
-            if (load < best_load ||
-                (load == best_load && cap > best_cap) ||
-                (load == best_load && cap == best_cap && i == caller_cpu)) {
-                best = i;
-                best_cap = cap;
-                best_load = load;
-            }
-        }
-    }
-
-    return best;
+    return sched_scan_best_cpu(base, ncpus, allowed, allow_all,
+                               require_ipi_ready, 0u, true, caller_cpu);
 }
 
 /* Arch-neutral lifecycle API implemented in kernel/sched/capacity.c */
 void sched_cpu_capacity_set_raw(uint32_t cpu, uint32_t raw_cap, uint32_t arch_id);
 void sched_capacity_finalize(uint32_t ncpus);
-bool sched_is_asymmetric(void);
-uint32_t sched_capacity_min(void);
-uint32_t sched_capacity_max(void);
-struct sched_cpu_capacity_info {
-    uint32_t online;
-    uint32_t capacity;
-    uint32_t tier;
-    uint32_t arch_id;
-};
-
 enum sched_cpu_tier sched_cpu_tier(uint32_t cpu);
 const char *sched_cpu_tier_name(enum sched_cpu_tier tier);
-int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out);
 
 #endif /* _KERNEL_SCHED_CAPACITY_H */

@@ -8,6 +8,7 @@
  */
 
 #include <fs/procfs_fmt.h>
+#include <sched/capacity_types.h>
 #include <arch/thermal.h>
 
 #include <errno.h>
@@ -200,12 +201,12 @@ int procfs_fmt_stat(const struct procfs_stat_snap *s,
 
 static const char *cpuinfo_tier_str(uint32_t tier)
 {
-    switch (tier) {
-    case 3u: return "big";
-    case 2u: return "mid";
-    case 1u: return "little";
-    case 0u:
-    default: return "sym";
+    switch ((enum sched_cpu_tier)tier) {
+    case SCHED_CPU_TIER_BIG:    return "big";
+    case SCHED_CPU_TIER_MID:    return "mid";
+    case SCHED_CPU_TIER_LITTLE: return "little";
+    case SCHED_CPU_TIER_SYM:
+    default:                    return "sym";
     }
 }
 
