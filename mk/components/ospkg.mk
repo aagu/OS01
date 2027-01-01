@@ -54,13 +54,18 @@ OSPKG_SRCS := \
 	main.c
 
 OSPKG_OBJS := \
-	$(patsubst %.c,$(OSPKG_BUILD_DIR)/%.o,$(OSPKG_SRCS))
+	$(patsubst %.c,$(OSPKG_BUILD_DIR)/%.o,$(OSPKG_SRCS)) \
+	$(OSPKG_BUILD_DIR)/common_time_sync.o
 
 ifneq ($(strip $(RUNTIME_TARGET_user)),)
 
 $(OSPKG_TRUST_HEADER): $(OSPKG_TRUST_JSON) $(OS01_ROOT)/tools/pkg/trust_header.py $(wildcard $(OS01_ROOT)/tools/pkg/signing.py)
 	@mkdir -p $(dir $@)
 	@python3 $(OS01_ROOT)/tools/pkg/trust_header.py --trust $(OSPKG_TRUST_JSON) --output $@
+
+$(OSPKG_BUILD_DIR)/common_time_sync.o: $(OS01_ROOT)/user/common/time_sync.c $(OS01_ROOT)/user/common/time_sync.h $(SYSROOT_STAMP)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(OSPKG_CFLAGS) -I$(OS01_ROOT)/user/common -c $< -o $@
 
 $(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_codec.h $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(OSPKG_TRUST_HEADER) $(SYSROOT_STAMP)
 	@mkdir -p $(dir $@)
