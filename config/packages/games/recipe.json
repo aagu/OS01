@@ -3,7 +3,7 @@
   "config_files": [],
   "conflicts": [],
   "depends": [
-    "libgui",
+    "gui-libs",
     "libc"
   ],
   "description": "Doom engine, Tetris and distributed game notices",
@@ -74,7 +74,7 @@
   "links": [],
   "name": "games",
   "protected": false,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,

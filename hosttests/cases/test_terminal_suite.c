@@ -4040,7 +4040,7 @@ static void test_key_ctrl_combinations_and_sigint(void)
 {
     term_key_result_t res;
 
-    /* Ctrl+C (scancode 0x2E, codepoint=0 as sent by libgui): emits 0x03 + send_sigint=true */
+    /* Ctrl+C (scancode 0x2E, codepoint=0 as sent by libwm): emits 0x03 + send_sigint=true */
     wm_evt_key_t ctrl_c = make_key(0x2Eu, 0u, TERM_MOD_LCTRL, 1u);
     assert_true(term_key_translate(&ctrl_c, true, &res));
     assert_eq(res.len, 1u);

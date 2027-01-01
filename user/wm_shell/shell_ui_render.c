@@ -1,7 +1,7 @@
 /*
  * user/wm_shell/shell_ui_render.c — libui.so surface renderer for /bin/wm_shell (GUI-7D).
  *
- * Pure C11, zero floating-point, zero libgui/libinput dependency.
+ * Pure C11, zero floating-point, zero libinput dependency.
  * Maintains one ui_ctx_t per shell surface slot and drives every chrome &
  * overlay surface through libui's declarative frame pipeline + UI_CUSTOM_CANVAS
  * with pure libgfx primitives and <ui/theme.h> SSOT tokens.

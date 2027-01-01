@@ -140,26 +140,19 @@ libk 基线按 profile 区分（x86_64 与 aarch64 的 `libk.a` 导出集合不�
 
 ### GUI 头文件的发布规则（single-writer sysroot）
 
-`libgui/Makefile::install` 只把**三个**公开头装进暂存树：
+`libgui` 已于 2027-01-01 退役，当前 GUI 运行时分解为四个职责库，每个组件 Makefile 的 `install` 只把各自的公开头与库/许可证写入私有 staging 树，再由 `mk/components/sysroot.mk` 作为**唯一写入者**原子发布 `build/<profile>/sysroot`：
 
-```
-usr/include/gui/gui.h
-usr/include/gui/gui_input.h
-usr/include/gui/gui_platform.h
-```
+- `libgfx`：`<gfx.h>` / `<gfx_tokens.h>` / `<gfx_m3.h>` / `<gfx_icon.h>` / `<gfx_cursor_icon.h>` / `<gfx_font.h>` / `<gfx_cjk_font.h>`（`libgfx.a` / `libgfx.so`）；
+- `libinput`：`<input/{input,ps2,mouse,device}.h>`（`libinput.a`）；
+- `libwm`：`<wm/...>`（`libwm.a` / `libwm_server.a` / `libwm.so`）；
+- `libui`：`<ui/{theme,layout,state,canvas,wm_bridge,ui,widgets}.h>`（`libui_theme.a` / `libui.a` / `libui.so`）。
 
-加上 `usr/lib/libgui.a` 与 `usr/share/licenses/libgui/LVGL-LICENCE.txt`。`install` 目标**拒绝**写到 `$(STAGING_DIR)/gui` 以外的任何位置，并且只产出 manifest；`mk/components/sysroot.mk` 是 sysroot generation 的**唯一写入者**，它消费 manifest 后原子发布 `build/<profile>/sysroot` 符号链接。
-
-因此**发布出去的 GUI 树必须恰好是** `{gui.h, gui_input.h, gui_platform.h}`：
-
-- 不得出现任何 `lv_*` 类型（LVGL 头是编译期依赖，不是发布面）。
-- 不得出现私有桥接头（`libgui/internal/*.h` 只在编译期可见）。
-- 不得出现测试注入接口。
+不得发布私有内部头、测试注入接口或 `libgui` 遗留头；`libgui` 源码目录、构建目标与 `gui-install.stamp` 已删除。
 
 `make PROFILE=x86_64-clang sysroot` 之后可以直接核对发布面：
 
 ```sh
-ls build/x86_64-clang/sysroot/usr/include/gui/
+ls build/x86_64-clang/sysroot/usr/include/{gfx.h,ui,wm,input}
 ```
 
 ## 运行方式

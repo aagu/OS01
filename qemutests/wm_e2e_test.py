@@ -29,18 +29,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from qemutests.boot_suite import write_suite_report  # noqa: E402
-from qemutests.gui_input_test import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
-from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
-from qemutests.gui_test import (  # noqa: E402
-    QmpClient,
-    Surface,
-    _panic_in,
-    _qemu_argv,
-    _sha256,
+from qemutests.harness.gfx_display import (  # noqa: E402
     is_fault_pure_color,
-    parse_ppm,
+    sha256_file as _sha256,
     surface_diff,
+    x86_gui_qemu_argv as _qemu_argv,
 )
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.observe import panic_in as _panic_in  # noqa: E402
+from qemutests.harness.ppm import Surface, parse_ppm  # noqa: E402
+from qemutests.harness.qmp import QmpClient  # noqa: E402
+from qemutests.harness.qmp_input import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
 from qemutests.event_trace import (  # noqa: E402
     ALL_EVENT_IDS,
     TraceCaptureError,
@@ -987,10 +986,10 @@ class WmCaseRunner:
             if not ok or "SOCK_GONE" not in _:
                 return self._fail(reasons, outcomes, case_name, f"wm socket not cleaned up after shutdown (ok={ok})")
 
-            # 确认显示租约已归还（/bin/test_lvgl 可正常跑通且无 panic）
-            ok, rc, _ = self._run_cmd_with_rc("/bin/test_lvgl", timeout=self.cmd_timeout)
+            # 确认显示租约已归还（/bin/test_display_owner hold 1 可正常跑通且无 panic）
+            ok, rc, _ = self._run_cmd_with_rc("/bin/test_display_owner hold 1", timeout=self.cmd_timeout)
             if not ok or rc != 0:
-                return self._fail(reasons, outcomes, case_name, f"post-wm test_lvgl lease check failed (ok={ok}, rc={rc})")
+                return self._fail(reasons, outcomes, case_name, f"post-wm display lease check failed (ok={ok}, rc={rc})")
             ok, rc, _ = self._run_cmd_with_rc("true", timeout=self.cmd_timeout)
             if not ok or rc != 0:
                 return self._fail(reasons, outcomes, case_name, "guest unresponsive after wm shutdown")

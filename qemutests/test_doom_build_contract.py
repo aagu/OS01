@@ -291,7 +291,7 @@ class DoomBuildContract(unittest.TestCase):
         imports = {line.split()[-1] for line in res.stdout.splitlines() if line.split()}
         runtime_dir = ROOT / "build" / PROFILE / "sysroot" / "usr" / "lib"
         exports: set[str] = set()
-        for lib in ("libc.so", "libm.so", "libgfx.so", "libwm.so", "libgui.so"):
+        for lib in ("libc.so", "libm.so", "libgfx.so", "libwm.so"):
             lib_path = runtime_dir / lib
             self.assertTrue(lib_path.is_file(), f"missing runtime library {lib_path}")
             lib_out = subprocess.run(
@@ -307,7 +307,7 @@ class DoomBuildContract(unittest.TestCase):
             "final ELF must have no undefined symbols outside the runtime libraries",
         )
         res_all = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True)
-        for sym in ("gui_platform_create", "lv_init", "lv_display_create"):
+        for sym in ("lv_init", "lv_display_create"):
             self.assertNotIn(sym, res_all.stdout, f"{sym} must not be linked into doom.elf")
 
         # The OS01 adapter compiles for 320x200; the engine archive is consumed

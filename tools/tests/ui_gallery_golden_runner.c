@@ -1,6 +1,6 @@
 /* tools/tests/ui_gallery_golden_runner.c — Offscreen Golden PPM runner for /bin/ui_gallery.
  *
- * Renders the REAL user/ui_gallery/gallery_ui.c using libui + libgfx (zero libgui),
+ * Renders the REAL user/ui_gallery/gallery_ui.c using libui + libgfx,
  * verifies Frame 2 identical idle frame yields 0 dirty rects, and dumps P6 PPM.
  */
 #include <gfx_m3.h>

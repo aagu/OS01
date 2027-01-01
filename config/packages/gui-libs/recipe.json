@@ -6,18 +6,13 @@
     "fonts",
     "libc"
   ],
-  "description": "OS01 graphics and windowing runtime libraries",
+  "description": "OS01 graphics, windowing and declarative UI runtime libraries",
   "domain": "runtime",
   "files": [
     {
       "from": "artifact/libgfx.so",
       "mode": "0755",
       "path": "/lib/libgfx.so"
-    },
-    {
-      "from": "artifact/libgui.so",
-      "mode": "0755",
-      "path": "/lib/libgui.so"
     },
     {
       "from": "artifact/libwm.so",
@@ -48,9 +43,9 @@
     "/usr/share/licenses/freetype/NOTICE"
   ],
   "links": [],
-  "name": "libgui",
+  "name": "gui-libs",
   "protected": false,
-  "revision": 4,
+  "revision": 1,
   "services": [],
   "startup": [],
   "test_only": false,

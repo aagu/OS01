@@ -121,7 +121,6 @@ USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb mount \
                          udptest \
                          wm_shell settings doom files packages ui_gallery monitor setres console terminal tetris wm wm_demo wm_gui_app wm_wallpaper \
                          fb_pixel_test test_display_owner test_fp test_gfx \
-                         test_gui_fault test_gui_input test_lvgl \
                          test_monitor test_terminal_screen tetris_dump
 ifeq ($(wildcard $(TARGET_LIBDIR_LOCAL)/libc.so),)
 USER_DYNAMIC_PROGRAMS :=
@@ -872,7 +871,7 @@ $(OBJ_DIR)/%.o: %.S $(USER_COMPILE_KEY)
 user_objects = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(basename $(1))))
 USER_OBJECTS := $(call user_objects,$(USER_FLAT_SOURCES))
 
-USER_SHARED_LIBS := m gfx wm ui gui
+USER_SHARED_LIBS := m gfx wm ui
 user_dyn_lib_dep = $(foreach tok,$(filter -l%,$(1)),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).a)) $(filter %.a,$(1))
 user_dyn_ldlibs  = $(foreach tok,$(1),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(tok)))
 

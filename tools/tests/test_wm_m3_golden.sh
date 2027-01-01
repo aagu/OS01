@@ -35,7 +35,7 @@ COMMON_FLAGS=(
     -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DOS01_HOST_TEST
     -I"${ROOT}/libwm/include" -I"${ROOT}/libwm/internal"
     -I"${ROOT}/user/wm" -I"${ROOT}/user/wm_wallpaper"
-    -I"${ROOT}/libgfx" -I"${ROOT}/libui/include" -I"${ROOT}/libgui/include"
+    -I"${ROOT}/libgfx" -I"${ROOT}/libui/include"
     -I"${LZ4_INC}"
     -idirafter "${ROOT}/kernel/include" -idirafter "${ROOT}/shared/include"
 )

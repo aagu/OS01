@@ -3,6 +3,16 @@
 > OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-31）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
 
+## 2027-01-01
+
+- feat(gui,build,tests): **彻底退役 `libgui`：删除库代码、构建接线与全部专用测试**：
+  - 删除 `libgui/`（源码/公共与内部头/Makefile）及 `mk/profiles`、`mk/components/{sysroot,user,test-static,run,test-host}.mk`、`config/rootfs.mk`、`config/packages` 中的 `libgui` 构建、staging、发行与审计接线；`libgui.so` 不再构建或进入 sysroot/rootfs。
+  - `config/packages/libgui/` 更名为 `config/packages/gui-libs/`（仅发布 `libgfx.so`、`libwm.so`、`libui.so`、FreeType 许可证），`desktop`/`apps`/`games`/`tests` 依赖同步更新并递增 revision；`tests` 包移除 `test_lvgl`/`test_gui_fault`/`test_gui_input`。
+  - 删除 libgui 专用宿主测试与 fixtures（`test_gui_platform`、`test_gui_integration_suite`、`test_gui_widget_suite`、`test_gui_input_suite`、`test_gui_lifecycle`、`test_gui_windowed`、`test_gui_m3_widgets`、`gui-widget-public-types` 及 `gui_*` mock），删除 QEMU `SUITE=gui`、`gui_input_test.py`、`test_gui_runner.py`、`gui_build_audit.py` 与 `test-gui-incremental`/`test-gui-build-audit` 目标。
+  - 删除依赖 libgui M3 控件/旧 renderer 的失效黄金脚本（`test_gui6f_golden.sh`、`test_gui6g_golden.sh`、`test_shell_m3_golden.sh` 及 runner/manifest）；保留 `gui6b`/`gui7b`/`gui7c` 黄金套件。
+  - 公共 QMP/截图 helper 迁移至 `qemutests/harness/{gfx_display,qmp_input}.py`；分辨率/租约回归改用 `user/test_display_owner watch`/`hold`（纯 `libgfx` + `gfx_client_policy`），移除 `test_lvgl` 依赖。
+  - 刷新生成物（`config/test-catalog.json`、`config/test-ci-schedule.json`、`mk/generated/*`）与场景目录（移除 16 个退役场景）；同步 GUI/测试/构建/结构/syscall 文档。
+
 ## 2026-12-31
 
 - feat(libgfx,libui,wm,monitor,wm_gui_app): **推进 `libgui` 退役——剩余用户程序迁移/清退**：

@@ -2,7 +2,7 @@
 
 > 本文档归集图形/终端/游戏相关工作的实施总结与后续计划。
 > 范围：fb 像素渲染、VT100 终端、alt-screen 协议、Tetris 游戏（已完成），P3 GUI「2D 图形 API」闭环（2026-09-30），以及后续路线图。
-> **注意**：GUI-4（2026-12-13）已一次性移除 LVGL 依赖（submodule + `config/lv_conf.h`），`libgui` 改为原生 C11 引擎。下文 GUI-2 / GUI-3 章节保留了当时基于 LVGL 的实现叙述；**现行**实现与缺口见 [P3 GUI 后续](#p3-gui-后续规划中) 与 `libgui/` 源码。
+> **2027-01-01 状态**：`libgui` 库、全部 `libgui` 宿主/QEMU 测试、专用探针（`test_lvgl`/`test_gui_fault`/`test_gui_input`）与遗留 M3/控件实现已彻底退役删除；现行图形栈为 `libgfx` + `libinput` + `libwm` + `libui`，运行时库由 `gui-libs` 包发布。下文保留各阶段实现记录（GUI-2/3/4/6/7 等）作为历史；涉及 `libgui/` 路径、测试目标或 `/bin/gui_gallery` 的段落不再对应当前源码。
 
 ---
 
@@ -157,7 +157,7 @@ make test-qemu SUITE=gui
 ## P3 GUI 后续（规划中）
 
 > 本节是 roadmap P3 的**技术底账**——现状、缺口与完成条件。roadmap 只保留状态指针。
-> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**、原生 `libgui`（GUI-4）✅、Window Server（GUI-5a/5b/5c）✅、terminal 窗口化（GUI-6）✅
+> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**、`libinput` ✅、Window Server（GUI-5a/5b/5c）✅、`libui` 声明式 UI ✅、terminal 窗口化（GUI-6）✅（`libgui` 已于 2027-01-01 退役）
 
 ### 功能任务（按依赖推进）
 
@@ -167,13 +167,14 @@ make test-qemu SUITE=gui
 
 **现代化 MD3 控件与声明式 UI 框架（GUI-7 专题）**：`GUI-7A`–`GUI-7D` 已全部闭环；`libui_theme.a` 与 `libui.so` 声明式内核、MD3 黄金控件集与 `/bin/ui_gallery`、`/bin/wm_shell`/`/bin/settings`/`/bin/packages`/`/bin/files` 原生应用迁移均已完成，实现记录见下文 GUI-7A–GUI-7D 各节与 [`changelog.md`](../changelog.md)。
 
-#### 原生 libgui 的现状边界
+#### `libgui` 退役状态（2027-01-01）
 
-- **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
-- **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
-- **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgfx/assets/cursor-arrow.png` 离线生成（`libgfx/gfx_cursor_icon.c`，`<gfx_cursor_icon.h>` 提供 `gfx_cursor_icon_get{,_scaled}()`；`libgui` 的 `gui_cursor_icon_get*` 仅作兼容转发）。
-- **资源生命周期**：`.gfont` 字体带引用计数与 LRU 缓存；`WB-4`（2026-12-19）已补齐显式引用计数 `gui_surface_t` / `gui_layer_t`、16 MiB 表面预算（`GUI_SURFACE_BUDGET_BYTES`）、≤64 KiB 池优先 + mmap 回退与平台销毁零 UAF 迁移；**仍无图片解码器**（全树无 PNG / JPEG 路径）。
-- **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
+- `libgui/` 源码、公共头、内部头、构建脚本与 sysroot staging 已删除；`libgui.so` 不再构建或随镜像发布。
+- 依赖它的原生应用已迁移：`user/wm` 使用 `libgfx` 光标资产，`/bin/monitor --windowed` 与 `/bin/wm_gui_app` 使用 `libui.so`，`/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell`、`/bin/ui_gallery` 本来就基于 `libui.so`。
+- 光标图标资产保留在 `libgfx/gfx_cursor_icon.{h,c}`（由 `tools/gen_cursor_icon.py` 从 `libgfx/assets/cursor-arrow.png` 生成）。
+- 运行时库聚合包由 `config/packages/libgui/` 更名为 `config/packages/gui-libs/`（只含 `libgfx.so`、`libwm.so`、`libui.so` 与 FreeType 许可证）。
+- 已删除的 `libgui` 测试：宿主 `test_gui_platform`/`test_gui_integration_suite`/`test_gui_widget_suite`/`test_gui_input_suite`/`test_gui_lifecycle`/`test_gui_windowed`/`test_gui_m3_widgets` 及 `gui-widget-public-types`/`gui_build_audit.py`/`test-gui-incremental`；QEMU `SUITE=gui`、`gui_input_test.py`、`test_gui_runner.py`；陷阱探针 `test_lvgl`/`test_gui_fault`/`test_gui_input`。分辨率/租约回归改用 `user/test_display_owner watch` / `hold`（纯 `libgfx`）。
+- 仍保留 `test_gui_theme_tokens`（验证 `libgfx/gfx_tokens`）以及所有 `libgfx`/`libui`/`libwm`/`libinput` 测试。
 
 #### terminal 窗口化的既有支撑
 
@@ -185,19 +186,17 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 |----|---------------------|----------|
 | 可选能力 | 图片解码库（PNG / JPEG / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`lseek` 声明已归位到 `libc/include/unistd.h`，`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)。`FONT-2` 已引入裁剪 FreeType2 2.15.0 作为 `libgfx` TTF hinting 后端，但不提供图片解码） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
 
-#### 帧耗时的现状边界（`WB-4` 已闭环）
+#### 帧耗时的现状边界（`WB-4` 已闭环，随 `libgui` 退役）
 
-已通过 `libgui/include/gui/gui_timing.h` 与 `libgui/src/timing.c` 落地统一帧时序子系统（纯 C11、零浮点、零每帧堆分配）：提供 128 采样环形窗口、`gui_timing_get_summary()`（`min`/`max`/`avg`/`p50`/`p95`/`p99`）、`gui_timing_get_last_frame()`、`gui_timing_reset()` 与 `gui_timing_copy_samples()`，在 `libgui/src/render.c` 与 `platform.c` 记录 `layout_ns`/`draw_ns`/`blit_ns`/`present_ns`/`total_ns`/`upload_bytes`/`dirty_rects`，自动按分辨率切换隔离重置并剔除 `EAGAIN` 退避帧。内核侧 vsync / page flip 仍不在本项范围。
+`WB-4` 曾为 `libgui` 提供 `gui_timing_*` 帧时序子系统；`libgui` 于 2027-01-01 退役后该接口与 `test_gui_lifecycle` 一并删除。当前时序/性能由各应用与 `libgfx`/`libwm` 层自行度量；内核侧 vsync / page flip 仍不在 P3 范围。
 
-#### 内存池的现状边界（`WB-4` 已闭环）
+#### 内存池的现状边界（`WB-4` 已闭环，随 `libgui` 退役）
 
-每平台 1 MiB 匿名 mmap 池（`GUI_NATIVE_POOL_BYTES`）与大缓冲 mmap 保持不变；`WB-4` 在 `<gui/gui_resource.h>` 与 `libgui/src/resource.c` 新增显式引用计数 `gui_surface_t` / `gui_layer_t` 生命周期管理（`GUI_SURFACE_BUDGET_BYTES = 16 MiB` 硬预算、≤64 KiB 池优先 + mmap 回退、`gui_platform_stats` 新增 `surface_count`/`surface_pool_bytes`/`surface_mmap_bytes`/`layer_count`、平台销毁时自动将仍存活的池分配 surface 迁移为匿名 `mmap` 实现零 UAF），并配套 `hosttests/cases/test_gui_lifecycle.c` 覆盖反复创建销毁、低内存/预算拒绝与池耗尽恢复。图片解码器（PNG/JPEG）仍不在本项范围。
+`libgui` 的 1 MiB 原生池、`gui_surface_t`/`gui_layer_t` 生命周期与 `test_gui_lifecycle` 已随库删除。当前 `libui` 的 16 MiB 双缓冲表面预算由 `ui/wm_bridge.h` 的 `UI_SURFACE_BUDGET_BYTES` 约束并在 `test_ui_core` 中验证；图片解码器（PNG/JPEG）仍不在本项范围。
 
 #### 构建与版本维护的现状边界
 
-**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
-
-**已闭环（`WB-4`）**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile` 与 `libwm/Makefile` 已全部对齐对象清单 stamp + `rm -f $@` + 显式对象列表（避免 `$^` 混入 `.stamp`）；新增 `scripts/audit_archive_members.py`（严格 `collections.Counter` 多重集相等，兼容 `libc.a` 跨目录同名 `.o` 并拒绝非 `.o` 成员）、双架构离线目标 `make PROFILE=<profile> test-archive-audit`（校验 6 个库构建目录与 staging 目录共 12 份归档）以及 `qemutests/test_build_incremental.py` 中的 `ArchiveMemberContractTests` 回归。
+`make test-gui-incremental` 与 `qemutests/gui_build_audit.py` 随 `libgui` 退役删除；现行保留 `make test-archive-audit`（`scripts/audit_archive_members.py`，校验 `libc/libinput/libgfx/libwm/libui` 构建目录与 staging 共 10 份归档）、`test-libc-api-audit`、`qemutests/test_build_incremental.py` 以及双架构增量/generation 测试。版本固定仍走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
 
 ### aarch64 GUI 栈
 
@@ -212,7 +211,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 ```
 P3 剩余：可选图片解码库与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
-     aarch64 显示驱动 ✅（2026-11-28）、DISP-1 双架构 virtio-gpu-pci + SIMD 光栅化 ✅（2026-12-29），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
+     aarch64 显示驱动 ✅（2026-11-28）、DISP-1 双架构 virtio-gpu-pci + SIMD 光栅化 ✅（2026-12-29），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgfx / libinput / libwm / libui / Window Server / terminal 窗口化）均已闭环；`libgui` 已退役
 ```
 
 ---
@@ -231,7 +230,7 @@ P3 剩余：可选图片解码库与 aarch64 GUI 栈（gfx / gui / gui-desktop E
 2. **恢复目标（Fallback Owner）**：
    - 桌面虚拟终端（`terminal.elf`）初始化时注册为系统级 fallback 所有者（`GFX_REGISTER_FALLBACK`）。
    - 当没有前台 GUI 启动时，fallback 兼任前台所有者。
-   - 当全屏应用（如 `test_lvgl`、`desktop`、`tetris`）通过 `GFX_ACQUIRE` 抢占前台时，fallback 降为后台等待态。
+   - 当全屏应用（如 `test_gfx`、`tetris`、`fb_pixel_test`）通过 `GFX_ACQUIRE` 抢占前台时，fallback 降为后台等待态。
    - 当全屏应用主动调用 `GFX_RELEASE`、正常关闭或异常退出（SIGKILL/崩溃）由内核执行最终关闭时，前台所有权自动回退到 fallback（若无 fallback 则退回内核 console），触发终端完整重绘。
 
 3. **libgfx 用户态封装（`libgfx/gfx.h`）**：
@@ -379,7 +378,7 @@ make PROFILE=x86_64-clang test-gui-host CASE=all
 make PROFILE=x86_64-clang test-qemu SUITE=gui
 ```
 
-`CASE` 的合法取值：`platform`、`lvgl`、`devfs-input`、`input-frame`、`input-route`、`input-decode`、`input-nonce`、`input-platform`、`input-lvgl`、`theme`、`theme-apply`、`desktop-state`、`desktop-shell`、`desktop-audit`、`widget`、`widget-layout`、`widget-appearance`、`widget-event`、`focus`、`font`、`widgets-ext`、`windowed`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。宿主测试聚合为 `HOST_CASE` 套件后，CASE 名保持不变但落到套件：`input-decode` / `input-nonce` / `input-platform` / `input-lvgl` 运行 `test_gui_input_suite`，`lvgl` / `theme` / `theme-apply` / `font` / `widgets-ext` 运行 `test_gui_integration_suite`，`desktop-state` / `desktop-shell` / `desktop-audit` 运行 `test_desktop_suite`，`widget-layout` / `widget-appearance` / `widget-event` / `focus` 运行 `test_gui_widget_suite`。
+`CASE` 的合法取值（`libgui` 退役后保留项）：`devfs-input`、`input-frame`、`input-route`、`desktop-state`、`desktop-shell`、`desktop-audit`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。`desktop-*` 落到 `test_desktop_suite`；其余 GUI/输入测试通过 `test_gfx_*`、`test_ui_*`、`test_wm_*`、`test_libinput`、`test_terminal_suite` 等独立目标运行。
 
 ## GUI-3 Material 风格桌面（2026-10-24 闭环）
 
@@ -665,13 +664,11 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **设计令牌（`libgfx/gfx_tokens.h/.c`）**：8 套预生成 Material You 色板（`0xFFRRGGBB`）、`gui_dp_to_px` / `gui_hairline_px`、圆角/间距/Chrome 与全整数排版阶梯、State Layer 常量；配套 `test_gui_theme_tokens`。
 - **抗锯齿原语与阴影（`libgfx/gfx_m3.h`）**：`gfx_clip_t` 圆角裁剪（零全窗口 scratch）、圆角/圆/胶囊填充与描边、Level-1/2 九宫格阴影；配套 `test_gfx_m3_primitives`。
 - **图标与 CJK 子集**：22 图标 Alpha Mask（`gfx_icon.c`）与 500 字 CJK UI 子集（`gfx_cjk_font.c`，生成物入库）；配套 `test_gfx_atlas_and_cjk`。
-- **`libgui` Material 3 组件**：`gui_m3_widgets.h` 与 `gui_m3_{buttons,nav,inputs,overlays}.c` 提供 13 个核心组件（IconButton、Button、Chip、SegmentedButton、NavigationRail、NavigationBar、SearchBar、Card、Switch、Slider、ProgressIndicator、Snackbar、Dialog），主题接入 `gfx_tokens.h` / `OS01_SCALE` / State Layer，含按需 16 MiB Overlay 表面池与 OOM 平稳降级；配套 `test_gui_m3_widgets`。
-- **`/bin/gui_gallery` 与黄金回归**：独立 WM 客户端展示 13 组件、22 图标、排版阶梯、8 色板与 100/150/200% 缩放，支持 `/dev/gfx0` 与 `--dump-ppm` 无头模式；`tools/tests/test_gui_gallery_golden.sh` 校验 `tests/golden/gui6a/manifest.sha256`（Sage Light 100%、Sage Dark 150%、Slate Light 200%、Orchid Dark 150% HC 4 场景）。
-  - **2026-12-31 清退**：`/bin/gui_gallery` 与其无头黄金回归（`tools/tests/test_gui_gallery_golden.sh`、`tests/golden/gui6a/`）已退役，`desktop` 包不再安装；展厅职责由纯 `libui.so` 的 `/bin/ui_gallery` 承担（`libgui` 的 `gui_m3_*` 组件仍保留至库整体退役）。
+- **`libgui` Material 3 组件（已退役）**：`gui_m3_*` 组件及 `test_gui_m3_widgets` 已于 2027-01-01 随 `libgui` 删除；现行 MD3 控件由 `libui` `<ui/widgets.h>` 提供。
+- **`/bin/gui_gallery` 与黄金回归（已退役）**：历史实现展示 13 组件、22 图标、排版阶梯、8 色板与缩放；`/bin/gui_gallery`、其黄金脚本与 `tests/golden/gui6a/` 已于 2026-12-31 退役删除，展厅职责由纯 `libui.so` 的 `/bin/ui_gallery` 承担。
 - **验证入口**：
   ```bash
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui_theme_tokens test_gfx_m3_primitives test_gfx_atlas_and_cjk test_gui_m3_widgets" test-host-case
-  bash tools/tests/test_gui_gallery_golden.sh
   ```
 
 ## GUI-6B：WM 状态机、三形态布局、Material 3 SSD 与全局快捷键（2026-12-27）
@@ -719,12 +716,11 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   - **Desktop（逻辑宽 `>= 1024dp`）**：`wm_shell.topbar`（TOP 锚顶，`32dp`）、`wm_shell.dock`（TOP 锚底居中，含 `8dp` 底部缓冲、`exclusive_zone=62dp`、`input_rect=54dp`）、`wm_shell.status_pill`（TOP 右下独立悬浮，`exclusive_zone=0`）。
   - **Compact（`600..1023dp`，含 RPi 5 7" `1280×720 @ 150%`）**：`wm_shell.topbar`（`32dp`）+ 左侧 `wm_shell.rail`（`68dp`），浮层安全区严格满足 `left>=76dp, top>=40dp, right>=8dp, bottom>=8dp`。
   - **Mobile（`< 600dp`）**：顶部 `wm_shell.status_bar`（`24dp`）、底部 `wm_shell.nav_bar`（`54dp`）、按需映射的纯 Widget 主屏 `wm_shell.mobile_home`（仅在 `visible_normal_count == 0` 时创建，Home 键仅在 `visible_normal_count > 0` 时发送 `SHOW_DESKTOP`）。
-- **统一浮层与 16 MiB SHM 预算**：单槽位互斥浮层（`wm_shell.launcher` / `wm_shell.overview` / `wm_shell.control`）全部启用 `WM_SURFACE_FLAG_AUTO_DISMISS`；严格受 `SHELL_BUDGET_MAX_BYTES`（16 MiB 双缓冲上限）约束，超限时回滚浮层并弹出 Snackbar 提示而不影响常驻 Chrome；桌面态 6 场景 M3 渲染已锁定黄金 PPM SHA-256 回归（`tests/golden/gui6d/manifest.sha256`）。
+- **统一浮层与 16 MiB SHM 预算**：单槽位互斥浮层（`wm_shell.launcher` / `wm_shell.overview` / `wm_shell.control`）全部启用 `WM_SURFACE_FLAG_AUTO_DISMISS`；严格受 `SHELL_BUDGET_MAX_BYTES`（16 MiB 双缓冲上限）约束，超限时回滚浮层并弹出 Snackbar 提示而不影响常驻 Chrome；桌面态 6 场景 M3 渲染已锁定黄金 PPM SHA-256 回归（（旧 gui6d 黄金已删除））。
 - **Shell 03 视觉对齐与收尾**：Desktop shell / dock 与 Control Center 对齐 Shell 03 原型；状态胶囊与 Control Center 图标吸附原生 16px 图集；圆角壳层改用直通 alpha 合成（同时修正 `OS01` `getsockopt` 回退与 `wm_wallpaper` flags）；默认壁纸替换为 Material You sage 素材。
 - **验证入口**：
   ```bash
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
-  bash tools/tests/test_shell_m3_golden.sh
   ```
 
 ## GUI-6E：Terminal & Monitor 多实例与 M3 主题化（2026-12-27 ~ 2026-12-29）
@@ -737,7 +733,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 - **`/bin/files`（`user/files/`）**：纯整数 M3 零浮点渲染与 Wide / Compact / Mobile 三形态响应式布局（Mobile `>= 44 dp` 触控目标）；目录浏览/排序/搜索、`mkdir`/`rename`/`unlink`/`rmdir` 确认对话框、常规文件临时文件原子复制与跨文件系统 `EXDEV` 移动回退、`/proc/mounts` 动态侧栏与 `/mnt/*` 一键 `umount2` 弹出、32 KiB 只读文本预览与二进制嗅探、WM 剪贴板路径复制及「在终端打开」（`fork` + `chdir` + `execv("/bin/terminal")`）。
 - **`/bin/packages`（`user/packages/`）**：基于独立非阻塞 `stdout`/`stderr` 双管道 + `poll()` 的 `/bin/ospkg` 异步封装（空闲零 CPU 占用、运行中 100 ms 动画刷新）；All / Installed / Upgradable / Available 状态筛选与搜索、`Update`/`Install`/`Upgrade`/`Remove`/`Rollback`/`Upgrade All`/`Verify`、`ospkg files` 文件清单详情与 64 KiB / 512 行环形日志抽屉。
-- **接线与验证**：接入 `user/Makefile`（`USER_DYNAMIC_PROGRAMS`）与 `config/packages/desktop/recipe.json`；`test_gui6f_files`、`test_gui6f_packages`、双架构动态 PIE + `audit_user_pie.py --machine aarch64 --allow-dynamic`、6 场景黄金回归 `tools/tests/test_gui6f_golden.sh`（`tests/golden/gui6f/manifest.sha256`）通过。
+- **接线与验证**：接入 `user/Makefile`（`USER_DYNAMIC_PROGRAMS`）与 `config/packages/desktop/recipe.json`；`test_gui6f_files`、`test_gui6f_packages`、双架构动态 PIE + `audit_user_pie.py --machine aarch64 --allow-dynamic`、6 场景黄金回归 （旧 `gui6f` 黄金回归已随 libgui 退役删除）通过。
 
 ## GUI-6G：系统设置（`/bin/settings`）、系统服务桥接与 `/bin/setscale` 联动（2026-12-28）
 
@@ -749,12 +745,11 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   - 4 大功能板块：**Appearance**（4 主题种子 `sage`/`slate`/`orchid`/`clay`、Dark/Light、焦点环 `0/1/2 dp`、壁纸选择含 `none`）、**Display & Scale**（`100/125/150/200%` 缩放、仅 GUI vs. `setscale --all` TTY 联动、`/bin/setres` 分辨率切换）、**Network & Services**（IPv4、SSH `dropbear` 真实启停、`/mnt/*` 挂载列表、Wi-Fi 诚实标注不可用）、**System & About**（`uname`、运行时间、内存、异步 `/bin/bugreport`、二次确认门控 `/bin/reboot` 与 `/bin/poweroff`）。
   - 窗口本地三形态自适应布局：Wide（`>= 600 dp` 侧边栏）、Compact（`420–599 dp` 导航轨）、Mobile（`< 420 dp` 底部导航栏，触控目标 `>= 44 dp`）。
 - **`/bin/wm_shell` 实时联动与 Control Center 桥接**：
-  - `shell_state.{h,c}` 保持纯状态机（新增 `SHELL_INTENT_TOGGLE_SSH` / `SHELL_INTENT_REFRESH_SERVICES`），`shell_wm_bridge.{h,c}` 负责监听 `/etc/os01-desktop.conf`、通过 `WM_REQ_SHELL_SET_CONFIG` 广播至 `wm`、带粘性 `--no-wallpaper` 与 200 ms 有界回收的 `/bin/wm_wallpaper` 热重启，以及 Control Center SSH/USB 真实状态联动；`test_shell_m3_golden.sh` 6 场景零漂移。
+  - `shell_state.{h,c}` 保持纯状态机（新增 `SHELL_INTENT_TOGGLE_SSH` / `SHELL_INTENT_REFRESH_SERVICES`），`shell_wm_bridge.{h,c}` 负责监听 `/etc/os01-desktop.conf`、通过 `WM_REQ_SHELL_SET_CONFIG` 广播至 `wm`、带粘性 `--no-wallpaper` 与 200 ms 有界回收的 `/bin/wm_wallpaper` 热重启，以及 Control Center SSH/USB 真实状态联动；旧 `shell_m3` 黄金回归已随 libgui 退役删除。
 - **验证入口**：
   ```bash
   make PROFILE=x86_64-clang check-test-catalog check-scenarios
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui6g_sys_service test_gui6g_settings test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
-  bash tools/tests/test_gui6g_golden.sh
   ```
 
 ## GUI-6H：双架构 QEMU 端到端与 7 寸屏真机验收（2026-12-29 ~ 2026-12-31）
@@ -770,7 +765,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   - **`libinput`**（`libc` + 内核 UAPI `<uapi/mouse.h>`，已独立拆分）：零浮点/零 SIMD 物理输入解码静态库（`libinput.a`，`<input/{input,ps2,mouse,device}.h>`），承接 `libgui` 退役后的物理输入能力。
   - **`libwm`**（`libc`）：纯窗口与桌面协议/传输层（`wm.ipc`、SHM 表面、Layer V2、Shell 协议、缩放与主题标量广播；产出 `libwm.so` + `libwm_server.a`）。`libwm.so` 的 `DT_NEEDED` 严格仅含 `/lib/libc.so`。
   - **`libui`**（`libwm`、`libgfx`、`libc`；**零依赖 `libgui`**）：单目录多产物组件（参照 `libwm`）——`GUI-7A` 交付零依赖静态库 `libui_theme.a`（`<ui/theme.h>`）作为 MD3 Design Token 单一真源；`GUI-7B+` 交付 `libui.so` 声明式 UI 内核、纯整数 Flexbox 布局、MD3 控件与 WM 事件/表面桥接。
-  - **`libgui`**：冻结为遗留兼容层（GUI-2~6），待原生应用完成迁移至 `libui` 后退役。
+  - **`libgui`**：已于 2027-01-01 彻底退役并删除代码、公开头、构建目标与全部专用测试；运行时库由 `gui-libs` 包发布。
 - **WM SSD 机制与策略分离（`user/wm`）**：
   - `user/wm` 保留 SSD 渲染（标题栏、8dp 圆角、焦点环）作为主题无关的合成器机制，内置中性默认值（与 Sage Light 逐像素等价，保证无 `wm_shell` 时黄金 PPM 零漂移），**不链接 `libui_theme.a`**。
   - 新增 `wm_ssd_style_t` 与 `wm_scene_apply_ssd_style()`；`user/wm` 全面移除 `<gfx_tokens.h>` 与 `gui_*` 缩放辅助调用，改用 `libwm` 提供的 `wm_scale_clamp_pct()` / `wm_scale_dp_to_px()` / `wm_scale_hairline_px()`。
@@ -791,20 +786,18 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 ## `libinput`：独立物理输入解码静态库拆分（2026-12-29）
 
 - **库边界与编译契约（`libinput/`）**：
-  - 独立产出纯 C11 静态库 `libinput.a`（`-fPIC`，可同时链接至 PIE 可执行文件与 `libgui.so`），公开头文件位于 `libinput/include/input/`：`input.h`（统一聚合头）、`ps2.h`（PS/2 Set 1 扫描码解码器、修饰键位掩码、扩展键与截断前缀超时状态机）、`mouse.h`（`mouse_event_t` 绝对坐标积分与边界夹取）、`device.h`（`/dev/keyboard` 与 `/dev/mouse` 非阻塞打开/排空与事件合并辅助）。
-  - 严格仅依赖 `libc` 与内核 UAPI `<uapi/mouse.h>`，零 `libgfx`/`libwm`/`libgui` 依赖；编译强制启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`），确保双架构 `libinput.a` 零浮点与零 SIMD 指令，并接入双架构 sysroot 与 `test-archive-audit`。
-- **`libgui` 兼容层委托与构建审计**：
-  - `libgui/include/gui/gui_input_ps2.h` 与 `libgui/src/input_ps2.c` 委托至 `<input/ps2.h>` / `input_ps2_*`，通过 `_Static_assert` 锁定结构体大小、字段偏移与常量枚举 ABI 等价，移除重复的 400+ 行扫描码表实现。
-  - `libgui/Makefile` 链接 `libinput.a`，`qemutests/gui_build_audit.py` 扩展校验 `libinput.a` 按需仅拉入 `ps2.o`；10 个遗留 `-lgui` 应用补充 `-linput`。
+  - 独立产出纯 C11 静态库 `libinput.a`（`-fPIC`，可同时链接至 PIE 可执行文件），公开头文件位于 `libinput/include/input/`：`input.h`（统一聚合头）、`ps2.h`（PS/2 Set 1 扫描码解码器、修饰键位掩码、扩展键与截断前缀超时状态机）、`mouse.h`（`mouse_event_t` 绝对坐标积分与边界夹取）、`device.h`（`/dev/keyboard` 与 `/dev/mouse` 非阻塞打开/排空与事件合并辅助）。
+  - 严格仅依赖 `libc` 与内核 UAPI `<uapi/mouse.h>`，零 `libgfx`/`libwm` 依赖；编译强制启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`），确保双架构 `libinput.a` 零浮点与零 SIMD 指令，并接入双架构 sysroot 与 `test-archive-audit`。
+- **`libgui` 兼容层委托与构建审计（已随 `libgui` 退役删除）**：原 `libgui` 包装层曾委托 `<input/ps2.h>`；相关审计与 10 个遗留 `-lgui` 应用链接清单已移除。
 - **原生消费者迁移**：
   - `user/wm`（`wm_main.c`）：以 `<input/device.h>`、`input_mouse_t` 与 `input_ps2_*` 替代手写 `/dev/keyboard`、`/dev/mouse` 排空循环与 `gui_ps2_*` 调用。
-  - `user/terminal`（`terminal_key.{h,c}`）：迁移至 `<input/ps2.h>`，移除对 `libgui` 头的引用。
-  - `user/doom`（`doom_input.{h,c}`、`user/doom/app.mk`）：迁移至 `<input/ps2.h>` 并彻底移除 `-lgui` 链接依赖（`doom.elf` 零 `libgui.so` 与 `gui_*` 符号依赖）。
+  - `user/terminal`（`terminal_key.{h,c}`）：迁移至 `<input/ps2.h>`。
+  - `user/doom`（`doom_input.{h,c}`、`user/doom/app.mk`）：迁移至 `<input/ps2.h>` 并彻底移除 `-lgui` 链接依赖。
 - **验证入口**：
   ```bash
-  make PROFILE=x86_64-clang lib test-archive-audit test-gui-build-audit
+  make PROFILE=x86_64-clang lib test-archive-audit
   make PROFILE=aarch64-clang lib test-archive-audit user
-  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_libinput test_gui_input_suite test_gui_widget_suite test_terminal_suite test_doom_input_suite test_doom_runtime_suite test_wm_suite test_wm_hotkeys test_wm_theme_broadcast" test-host-case
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_libinput test_terminal_suite test_doom_input_suite test_doom_runtime_suite test_wm_suite test_wm_hotkeys test_wm_theme_broadcast" test-host-case
   ```
 
 ## FONT-2：`libgfx` TTF 后端切换至 FreeType2 2.15.0 hinting（2026-12-29）
@@ -833,13 +826,13 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
     3. `blit_argb_alpha`（`libgfx/sprite.c` Porter-Duff `src-over` 非预乘 ARGB8888）→ `gfx_simd_blit_argb_over`；
     4. `draw_glyph_alpha`（`libgfx/gfx_font.c` 8-bpp 抗锯齿字形混合）→ `gfx_simd_draw_glyph_alpha`；
     5. 圆角/直角矩形内部填充（`libgfx/gfx_m3_primitives.c` 与 `libgfx/gfx_m3_bridge.c`，含不透明与半透明内芯）→ `gfx_simd_fill_u32` / `gfx_simd_blend_const_u32`。
-  - 同步 `hosttests/mk/{display,gui,wm,terminal}.mk`、`tools/tests/test_{gui_gallery,wm_m3,shell_m3,gui6f,gui6g}_golden.sh` 与 `tools/wm-viewer/Makefile` 编译接线。
+  - 同步 `hosttests/mk/{display,gui,wm,terminal}.mk`、`tools/tests/test_wm_m3_golden.sh`（GUI-7 黄金套件）与 `tools/wm-viewer/Makefile` 编译接线。
 - **验证与宿主微基准（`x86_64` SSE2，Clang `-O2`，`1280×800 × 60` 帧）**：
   - `test_gfx_simd`：9 用例 `133,441` 断言全绿（含全 `[0..255]³` 边界、非对齐偏移 `0..15`、宽度 `0..67`、标量 vs SIMD 逐像素比对）；微基准实测 `blit_argb` `3.56x`（`272.6 → 969.5 MPix/s`）、`draw_glyph_alpha` `3.15x`（`300.2 → 946.5 MPix/s`）、`blend_const` `2.50x`（`855.8 → 2135.8 MPix/s`）、`fill_u32` `1.03x`（内存带宽受限 ~23 GB/s）。
-  - 5 套 23 场景无头黄金 PPM SHA-256 100% 一致；双架构 `lib` / `test-archive-audit` / `test-gui-build-audit` / `audit_user_pie.py` / `llvm-objdump` 指令审计与双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 全量通过。
+  - 当时 5 套 23 场景无头黄金 PPM SHA-256 100% 一致（其中 libgui 时代的 `gui6a/gui6d/gui6f/gui6g` 已随退役删除，现保留 `gui6b/gui7b/gui7c` 共 3 套 10 场景）；双架构 `lib` / `test-archive-audit` / `audit_user_pie.py` / `llvm-objdump` 指令审计与双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 通过。
   ```bash
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gfx_simd test_gfx_libgfx_suite test_gfx_m3_primitives test_gfx_font_ttf test_gfx_atlas_and_cjk" test-host-case
-  make PROFILE=x86_64-clang lib test-archive-audit test-gui-build-audit
+  make PROFILE=x86_64-clang lib test-archive-audit
   make PROFILE=aarch64-clang lib test-archive-audit
   ```
 
@@ -848,7 +841,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **库产物与依赖契约（`libui/`）**：
   - 在既有零依赖 `libui_theme.a`（GUI-7A，ABI 不变）之上，同目录产出 `libui.a` 与 `libui.so`（`SONAME /lib/libui.so`），公开头文件位于 `libui/include/ui/{theme,layout,state,canvas,wm_bridge,ui}.h`。
   - 双架构（`x86_64-clang` / `aarch64-clang`）`libui.so` 的 `DT_NEEDED` 严格仅含 `/lib/libwm.so`、`/lib/libgfx.so`、`/lib/libc.so`（**零 `libgui.so`、零 `libinput.a`、零 `libm.so`**）；编译启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`），`llvm-objdump` 审计零浮点指令。
-  - 接入双架构 sysroot、`user/Makefile`（`libui` 别名）、`config/rootfs.mk`、`config/packages/libgui/recipe.json`（revision 4，含 `/lib/libui.so`）与 `test-archive-audit`。
+  - 接入双架构 sysroot、`user/Makefile`（`libui` 别名）、`config/rootfs.mk`、`config/packages/gui-libs/recipe.json`（含 `/lib/libui.so`）与 `test-archive-audit`。
 - **核心引擎架构（`libui/src/`）**：
   - **帧级 Arena 分配器（`ui_arena.c`）**：固定预分配（默认 256 KiB，上下限 `[16 KiB, 4 MiB]`），每帧 O(1) 复位实现零逐帧 `malloc`/`free`；OOM 时安全降级并由 `ui_end_frame()` 返回 `-1`，下一帧自动恢复；提供 NUL 终止 `ui_arena_strndup()`。
   - **C11 作用域宏声明式 DSL（`ui.h`、`ui_core.c`）**：提供 `UI_BOX`/`UI_ROW`/`UI_COLUMN`/`UI_STACK`/`UI_SCROLL`/`UI_ID_SCOPE`/`UI_ID_INDEX`（`__COUNTER__` 唯一化并带 `__LINE__` 回退），叶原语 `ui_spacer`/`ui_rect`/`ui_text`/`ui_icon` 与自定义画布逃生舱 `UI_CUSTOM_CANVAS`；`ui_end_frame()` 自动检测并恢复未闭合栈（`stack_unbalanced`）。
@@ -906,11 +899,21 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **`/bin/wm_gui_app` 迁移至 `libui.so`**：改为 `ui_wm_app_*` + `UI_COLUMN`/`ui_button` 声明式实现，保留 `--socket/--title/--width/--height/--probe` 与 `ready/clicks/keys/width/height` probe 字段，链接改为 `-lui -lwm -lgfx -lm`。
 - **`/bin/monitor --windowed` 迁移至 `libui.so`**：`monitor_wm.c` 改用 `ui_wm_app_*`、`ui_tabs`、`UI_SCROLL_VIEW` 与 `ui_text` 声明式渲染，保留 1 秒采样周期、`1/2/3/Tab/t/q` 热键、`--samples/--seed/--dark/--title/--instance/--probe` 与 probe 字段；`libui` 新增 `ui_get_viewport()` 供窗口尺寸同步。
 - **`/bin/gui_gallery` 退役**：由 `/bin/ui_gallery` 取代，删除 `user/gui_gallery/`、`tools/tests/test_gui_gallery_golden.sh`、`tests/golden/gui6a/`，`desktop` 包 recipe revision 2 → 3。
-- **剩余 `libgui` 消费者**：仅 `user/test_lvgl`、`user/test_gui_fault`、`user/test_gui_input` 三个 libgui 专用探针，待 `libgui` 整体退役时一并移除。
+- **剩余 `libgui` 消费者**：`user/test_lvgl`、`user/test_gui_fault`、`user/test_gui_input` 三个 libgui 专用探针已在 2027-01-01 的完整退役中删除（见下节）。
 - **验证**：
   ```bash
   python3 tools/tests/test_cursor_icon.py
-  make PROFILE=x86_64-clang lib user test-archive-audit test-gui-build-audit
-  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_core test_ui_widgets test_gui_platform test_gui_input_suite test_wm_suite test_gui6e_terminal_monitor test_monitor_user_suite test_monitor_wm_format test_wm_m3_ssd_render test_gui_integration_suite" test-host-case
+  make PROFILE=x86_64-clang lib user test-archive-audit
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_core test_ui_widgets test_wm_suite test_gui6e_terminal_monitor test_monitor_user_suite test_monitor_wm_format test_wm_m3_ssd_render" test-host-case
   bash tools/tests/test_wm_m3_golden.sh
   ```
+
+## `libgui` 彻底退役（2027-01-01）
+
+- 删除 `libgui/` 全部源码、公共/内部头与 Makefile；删除 `mk/profiles`、`mk/components/sysroot.mk`、`mk/components/user.mk`、`config/rootfs.mk`、`mk/components/test-static.mk` 中的 libgui 构建/staging/发行审计接线；`mk/components/test-static.mk` 移除 `test-gui-incremental`，`gui_build_audit.py` 与 `test-gui-build-audit` 删除。
+- 删除 libgui 专用宿主测试（`test_gui_platform`、`test_gui_integration_suite`、`test_gui_widget_suite`、`test_gui_input_suite`、`test_gui_lifecycle`、`test_gui_windowed`、`test_gui_m3_widgets`、`gui-widget-public-types` 及其 mock/fixture）与 QEMU 套件（`SUITE=gui`、`gui_input_test.py`、`test_gui_runner.py`）；删除 `user/test_lvgl`、`user/test_gui_fault`、`user/test_gui_input`。
+- 删除依赖 libgui M3 控件/旧 renderer 的失效黄金脚本：`test_gui6f_golden.sh`、`test_gui6g_golden.sh`、`test_shell_m3_golden.sh` 及其 runner/manifest；保留 `test_wm_m3_golden.sh`、`test_ui_core_golden.sh`、`test_ui_gallery_golden.sh`。
+- 分辨率/回退测试改用纯 `libgfx` 的 `user/test_display_owner watch`（`WATCH_READY` + `ESTALE/EAGAIN` 策略，沿用 `gfx_client_policy`）；WM 租约检查改用 `test_display_owner hold 1`。
+- 公共 QMP/截图 helper 移至 `qemutests/harness/{gfx_display,qmp_input}.py`，保留的 `wm` / `terminal-wm` / `gui-desktop` 套件不再依赖 libgui 测试模块。
+- `config/packages/libgui/` 更名 `config/packages/gui-libs/`（仅发布 `libgfx.so`/`libwm.so`/`libui.so` + FreeType 许可证），`desktop`/`apps`/`games`/`tests` 依赖同步更新并递增 recipe revision；`tests` 包移除三个退役探针。
+- 宿主测试 `test_gui_theme_tokens`（`libgfx/gfx_tokens`）保留；其余 `libgfx`/`libinput`/`libwm`/`libui`/`wm`/`desktop`/`terminal`/`monitor` 测试保留并通过。

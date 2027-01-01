@@ -1,5 +1,5 @@
 /* user/gfx_client_policy.h — shared stale-view policy for long-running
- * libgfx clients (desktop, test_lvgl, tetris).
+ * libgfx clients (desktop, tetris, test_display_owner watch).
  *
  * Spec (docs/superpowers/specs/2026-10-06-qemu-resolution-switcher-design.md)
  * §3.3: after a layout-changing mode switch an existing gfx view becomes
@@ -17,9 +17,9 @@
  *   - the wording:   gfx_client_verdict_reason() maps a verdict to the
  *     human-readable reason string that every client prints.
  *
- * No client may classify an errno or spell a reason on its own: libgui
- * and the user-space clients all go through this file, so the same
- * failure is reported the same way everywhere.
+ * No client may classify an errno or spell a reason on its own: the
+ * user-space clients all go through this file, so the same failure is
+ * reported the same way everywhere.
  *
  * This TU is NOT a standalone program: user/Makefile excludes it from
  * C_SOURCES and each client links it explicitly (the same pattern as

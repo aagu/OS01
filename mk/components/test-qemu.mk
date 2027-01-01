@@ -346,7 +346,7 @@ ifneq ($(SUITE),phase-0)
 $(error OS01_QEMU_CASE requires SUITE=phase-0)
 endif
 endif
-TEST_QEMU_SUBSUITES := gfx resolution monitor inittab-phase gui gui-desktop wm terminal-wm usb-boot usb-hid dynamic-smp dynamic-smp-product
+TEST_QEMU_SUBSUITES := gfx resolution monitor inittab-phase gui-desktop wm terminal-wm usb-boot usb-hid dynamic-smp dynamic-smp-product
 TEST_QEMU_FLAVOR_inittab-phase ?= INITTAB_FILE=config/inittab.test
 TEST_QEMU_IMG_inittab-phase ?= $(TEST_INITTAB_IMAGE)
 TEST_QEMU_FLAVOR_gui-desktop ?= OS01_TESTD=1
@@ -359,7 +359,6 @@ TEST_QEMU_IMG_terminal-wm ?= $(IMAGE_SET_ROOT)/$(WM_TESTD_VARIANT)/disk.img
 TEST_QEMU_IMG_gfx ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_resolution ?= $(DISK_IMG)
 TEST_QEMU_IMG_monitor ?= $(NORMAL_IMAGE)
-TEST_QEMU_IMG_gui ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-boot ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-hid ?= $(NORMAL_IMAGE)
 TEST_QEMU_FLAVOR_dynamic-smp ?= KERNEL_SELFTEST=1
@@ -610,11 +609,10 @@ test-qemu-x86-runtime-smoke:
 	$(MAKE) --no-print-directory test-qemu SUITE=monitor
 	$(MAKE) --no-print-directory test-qemu SUITE=inittab-phase
 
-# Umbrella target combining x86_64 gui + gui-desktop (both tolerant)
+# Umbrella target combining x86_64 gui-desktop (tolerant)
 .PHONY: test-qemu-gui-all
 test-qemu-gui-all:
 	@rc=0; \
-	  $(MAKE) --no-print-directory test-qemu SUITE=gui || rc=$$?; \
 	  $(MAKE) --no-print-directory test-qemu SUITE=gui-desktop || rc=$$?; \
 	  exit $$rc
 

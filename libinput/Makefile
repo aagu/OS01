@@ -3,7 +3,7 @@
 # Standalone lightweight physical input library (libc + kernel UAPI only):
 #   - libinput.a : PS/2 Set 1 decoder SSOT, /dev/mouse pointer integrator,
 #                  and raw /dev/keyboard + /dev/mouse non-blocking drain helpers.
-#   - Zero libgfx, zero libwm, zero libgui, zero floating-point instructions.
+#   - Zero libgfx, zero libwm, zero floating-point instructions.
 #
 # Profile-only contract — the root Makefile is the only supported entry.
 LOCAL_MAKEFILE := $(abspath $(lastword $(MAKEFILE_LIST)))

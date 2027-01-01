@@ -411,9 +411,9 @@ class UserContractTests(unittest.TestCase):
         # Start make sysroot in background with a touched component to trigger publish
         try:
             # Touch a staging receipt to induce republish
-            gui_receipt = ROOT / "build" / "x86_64-clang" / "stamps" / "gui-install.stamp.receipt"
-            gui_receipt_old = gui_receipt.read_text() if gui_receipt.exists() else ""
-            gui_receipt.write_text("forced-republish-digest")
+            libui_receipt = ROOT / "build" / "x86_64-clang" / "stamps" / "libui-install.stamp.receipt"
+            libui_receipt_old = libui_receipt.read_text() if libui_receipt.exists() else ""
+            libui_receipt.write_text("forced-republish-digest")
 
             proc = _popen_make("PROFILE=x86_64-clang", "sysroot")
 
@@ -467,21 +467,21 @@ class UserContractTests(unittest.TestCase):
         self.assertTrue(init_o.exists())
         init_o_mtime_before = init_o.stat().st_mtime_ns
 
-        # Induce a new generation via staging receipt invalidation of gui
-        gui_receipt = ROOT / "build" / "x86_64-clang" / "stamps" / "gui-install.stamp.receipt"
-        self.assertTrue(gui_receipt.exists())
-        gui_receipt_old = gui_receipt.read_text()
-        gui_receipt.write_text("forced-gui-generation-advance")
+        # Induce a new generation via staging receipt invalidation of libui
+        libui_receipt = ROOT / "build" / "x86_64-clang" / "stamps" / "libui-install.stamp.receipt"
+        self.assertTrue(libui_receipt.exists())
+        libui_receipt_old = libui_receipt.read_text()
+        libui_receipt.write_text("forced-libui-generation-advance")
 
         try:
             res = _run_make("PROFILE=x86_64-clang", "sysroot", "user", timeout=120)
             self.assertEqual(res.returncode, 0, f"make failed:\n{res.stdout}\n{res.stderr}")
             init_o_mtime_after = init_o.stat().st_mtime_ns
             self.assertEqual(
-                init_o_mtime_after, init_o_mtime_before, "init.o was recompiled despite being unrelated to gui change"
+                init_o_mtime_after, init_o_mtime_before, "init.o was recompiled despite being unrelated to libui change"
             )
         finally:
-            gui_receipt.write_text(gui_receipt_old)
+            libui_receipt.write_text(libui_receipt_old)
             _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
 
     def test_consumed_header_rebuilds_dependents(self):

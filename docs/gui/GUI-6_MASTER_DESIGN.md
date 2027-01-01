@@ -1,5 +1,7 @@
 # GUI-6: Craton Desktop Environment 总体设计方案
 
+> 2027-01-01 注：本设计文档中涉及的 `libgui` 库、`/bin/gui_gallery` 与旧版 GUI-6 黄金回归均已退役删除；现行实现基于 `libgfx` + `libinput` + `libwm` + `libui`。下文保留设计历史。
+
 ## 1. 背景与目标
 - **代码基线**：Craton OS01 `master @ 5a3ee222`（设计定稿；当前实现进度见 §4：`GUI-6A`–`GUI-6H` 已全部闭环，`GUI-6H` 7 寸屏真机回归与性能验收已于 2026-12-31 在 OPI6 Plus 上完成）。
 - **交互定稿基准**：Shell 03 高保真原型（Material Design 3 主导 + Fluent Design 2 窗口 `8 dp` 小圆角，零背景模糊纯色层级渲染，面向 RPi 5 7" `1280×720 @ 150%` 逻辑 `853×480 dp` 与桌面/移动端三形态）。

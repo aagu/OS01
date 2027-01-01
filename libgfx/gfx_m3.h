@@ -3,7 +3,7 @@
  *
  * Pure C11, integer-only, zero heap allocation, zero scratch buffer.
  * Operates on any caller-owned XRGB8888 / ARGB8888 pixel buffer via
- * gfx_surface_t, making it usable from libgui, user/wm, apps, and host tests.
+ * gfx_surface_t, making it usable from user/wm, libui, apps, and host tests.
  */
 
 #ifndef _LIBGFX_GFX_M3_H

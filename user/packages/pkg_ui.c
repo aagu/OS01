@@ -1,7 +1,7 @@
 /*
  * user/packages/pkg_ui.c — Declarative libui.so view for /bin/packages (GUI-7D).
  *
- * Pure C11, zero floating-point, zero libgui/libinput dependency.
+ * Pure C11, zero floating-point, zero libinput dependency.
  * All overlays (UI_DIALOG) are declared AFTER page content.
  */
 #include "pkg_model.h"

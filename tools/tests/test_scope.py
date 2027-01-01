@@ -174,12 +174,12 @@ class ScopedTestExecution(unittest.TestCase):
         self._assert_no_side_effects("test-static")
 
     def test_missing_gui_dependency_reports_case_and_chain(self) -> None:
-        shutil.rmtree(self.src / "libgui")
+        shutil.rmtree(self.src / "libgfx")
         proc = self._run("make", "test-host", "SCOPE=gui", "OFFLINE=1", timeout=60)
         self.assertNotEqual(proc.returncode, 0, proc.stdout)
         output = proc.stdout + proc.stderr
-        self.assertIn("test_gui_platform", output)
-        self.assertIn("path:libgui", output)
+        self.assertIn("test_ui_core", output)
+        self.assertIn("path:libgfx", output)
         self.assertIn("dependency chain", output)
         self.assertIn("scope=gui", output)
 

@@ -24,7 +24,7 @@ typedef enum {
 } monitor_wm_severity_t;
 
 /* Pure C11, zero-float Material Design 3 theme tokens for windowed Monitor.
- * Colors are 0xAARRGGBB matching libgfx/libgui straight-alpha format. */
+ * Colors are 0xAARRGGBB matching the libgfx straight-alpha format. */
 typedef struct {
     gfx_seed_t seed;
     int        dark;

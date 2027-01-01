@@ -193,7 +193,7 @@ make PROFILE=x86_64-clang print-run-paths
 | --- | --- | --- |
 | `base`（默认） | `base-files`, `init`, `libc`, `busybox`, `ospkg`, `fand` | 最小可启动系统、按需安装；不含 SSH、桌面、SDK、游戏或测试程序 |
 | `compat`（交互 `run` 默认） | `base` + `dropbear`, `desktop`, `tinycc`, `games`, `apps`, `tests`, `sqlite3`, `dte` | 完整集合；交互 `run` 默认启动它 |
-| `desktop` | `base` + `desktop`（含 `libgui`） | 图形桌面与终端 |
+| `desktop` | `base` + `desktop` + `gui-libs` | 图形桌面与终端 |
 | `ssh` | `base` + `dropbear` | SSH 维护入口；凭据只在实例盘注入 |
 | `dev` | `base` + `tinycc` | C SDK / 编译器 |
 | `games` | `base` + `games` | 游戏载荷 |
@@ -303,7 +303,7 @@ make test-harness
 
 | 目标 | 检查内容 |
 | --- | --- |
-| `test-static` | 20 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、gui-build-audit、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、wm-proto-idl、user-canary、archive-audit） |
+| `test-static` | 19 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、wm-proto-idl、user-canary、archive-audit） |
 
 ### 测试别名与独立检查
 

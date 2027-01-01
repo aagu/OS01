@@ -114,7 +114,7 @@ print-test-qemu-images:
 # `make test-harness` validates the framework before any QEMU run.  The
 # recipe is one unittest call against the explicit list — never
 # auto-discovery; fixtures use fakes / host-only probes, no QEMU.
-# Deliberately NOT in the list: test_lvgl_runner (executable QEMU driver,
+# Deliberately NOT in the list: executable QEMU drivers,
 # not a unittest) and test_arch9_build_contract (drives real
 # `make -n kernel.bin`, needs a prepared sysroot — owned by the
 # test-contract bucket instead, which builds one first).
@@ -266,12 +266,10 @@ _test-resolution-host-run-hooks:
 	python3 qemutests/fb_resolution_profile_test.py
 
 # ── GUI host tests ───────────────────────────────────────────
-# Focused host tests for the GUI plans (GUI-1 LVGL platform backend,
-# GUI-2 input chain, GUI-2b widget system, GUI-3 Material design).
+# Focused host tests for the retained GUI/desktop and input-chain layers.
 # CASE accepts any registered case or all (default); unknown cases abort
-# non-zero before invoking submake.  The per-case spec contracts live in
-# the matching hosttests/cases/test_gui_* sources and plan docs, not here.
-$(eval $(call host_case_group,test-gui-host,platform lvgl devfs-input input-frame input-route input-decode input-nonce input-platform input-lvgl theme theme-apply desktop-state desktop-shell desktop-audit widget widget-layout widget-appearance widget-event focus font widgets-ext windowed timing lifecycle,rootfs,CASE,,platform:test-gui-platform lvgl:test-gui-integration-suite devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route input-decode:test-gui-input-suite input-nonce:test-gui-input-suite input-platform:test-gui-input-suite input-lvgl:test-gui-input-suite theme:test-gui-integration-suite theme-apply:test-gui-integration-suite desktop-state:test-gui-desktop-suite desktop-shell:test-gui-desktop-suite desktop-audit:test-gui-desktop-suite widget:test-gui-widget widget-layout:test-gui-widget-suite widget-appearance:test-gui-widget-suite widget-event:test-gui-widget-suite focus:test-gui-widget-suite font:test-gui-integration-suite widgets-ext:test-gui-integration-suite windowed:test-gui-windowed timing:test-gui-timing lifecycle:test-gui-lifecycle))
+# non-zero before invoking submake.
+$(eval $(call host_case_group,test-gui-host,devfs-input input-frame input-route desktop-state desktop-shell desktop-audit,rootfs,CASE,,devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route desktop-state:test-gui-desktop-suite desktop-shell:test-gui-desktop-suite desktop-audit:test-gui-desktop-suite))
 
 # ── D03: the Doom engine work package ───────────────────────────
 # make test-doom-host DOOM_CASE=build|config|video|input|runtime|diag|all.

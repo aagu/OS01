@@ -25,7 +25,7 @@
  *      implemented") for every logical block past the single-indirect
  *      range, so the tail of any file larger than 4 MiB read back as
  *      a zero-filled hole.  In the OS that is not a cosmetic bug —
- *      /bin/test_lvgl (5,109,920 bytes) keeps its stdio stream state
+ *      a dynamically linked user binary keeps its stdio stream state
  *      in .ldata at file offset 0x4c1720 (logical block 1217), so the
  *      loader read the page as zeros and printf/fprintf/fwrite all
  *      failed silently;

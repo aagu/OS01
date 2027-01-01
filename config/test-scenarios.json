@@ -1052,15 +1052,7 @@
         "selector": "test_ext2_bmap",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
-      "supporting": [
-        {
-          "layer": "qemu_e2e",
-          "source": "user/test_lvgl/test_lvgl.c",
-          "selector": "test_lvgl",
-          "evidence": "[TEST PASS] LVGL compatibility smoke test succeeded.",
-          "distinct_risk": "The host test drives the driver against a synthetic image; only a real guest run proves that the ext2 image the kernel mounts plus the ELF loader deliver the file bytes the running binary needs"
-        }
-      ],
+      "supporting": [],
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying the ext2 logical-to-physical block mapping across the indirect-block levels"
@@ -1563,174 +1555,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying intr module probe behavior"
-      }
-    },
-    {
-      "id": "gui.gui.input_decode",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_suite.elf",
-      "assertions": [
-        "test_gui_input_suite passes all internal assertions, including the gui-input-decode group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_input_suite.c",
-        "selector": "test_gui_input_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module input_decode behavior"
-      }
-    },
-    {
-      "id": "gui.gui.input_lvgl",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_suite.elf",
-      "assertions": [
-        "test_gui_input_suite passes all internal assertions, including the gui-input-lvgl group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_input_suite.c",
-        "selector": "test_gui_input_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module input_lvgl behavior"
-      }
-    },
-    {
-      "id": "gui.gui.input_nonce",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_suite.elf",
-      "assertions": [
-        "test_gui_input_suite passes all internal assertions, including the gui-input-nonce group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_input_suite.c",
-        "selector": "test_gui_input_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module input_nonce behavior"
-      }
-    },
-    {
-      "id": "gui.gui.input_platform",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_suite.elf",
-      "assertions": [
-        "test_gui_input_suite passes all internal assertions, including the gui-input-platform group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_input_suite.c",
-        "selector": "test_gui_input_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module input_platform behavior"
-      }
-    },
-    {
-      "id": "gui.gui.platform",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_platform.elf",
-      "assertions": [
-        "test_gui_platform passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_platform"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_platform.c",
-        "selector": "test_gui_platform",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module platform behavior"
-      }
-    },
-    {
-      "id": "gui.gui.theme",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_integration_suite.elf",
-      "assertions": [
-        "test_gui_integration_suite passes all internal assertions, including the gui-theme group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_integration_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_integration_suite.c",
-        "selector": "test_gui_integration_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module theme behavior"
-      }
-    },
-    {
-      "id": "gui.gui.theme_apply",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_integration_suite.elf",
-      "assertions": [
-        "test_gui_integration_suite passes all internal assertions, including the gui-theme-apply group cases"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_integration_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_integration_suite.c",
-        "selector": "test_gui_integration_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module theme_apply behavior"
       }
     },
     {
@@ -11093,55 +10917,6 @@
       }
     },
     {
-      "id": "gui.qemu.suite",
-      "owner": "qemu_e2e",
-      "component": "gui",
-      "behavior": "qemu",
-      "trigger": "make test-qemu SUITE=gui boots the product image and drives the LVGL GUI suite",
-      "assertions": [
-        "the GUI suite boots the product image, drives the LVGL backend and archives its evidence"
-      ],
-      "failure_modes": [
-        "the GUI suite exits nonzero or its archived evidence is missing"
-      ],
-      "primary": {
-        "layer": "qemu_e2e",
-        "source": "qemutests/gui_test.py",
-        "selector": "gui",
-        "evidence": "SUITE_EXIT_0_AND_ARCHIVED_RESULT"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary QEMU entry for the GUI suite; it absorbs the former test_lvgl_runner.py alias, which delegated 100% to this runner."
-      }
-    },
-    {
-      "id": "gui.qemu.lvgl_alias",
-      "owner": "qemu_e2e",
-      "component": "gui",
-      "behavior": "qemu",
-      "trigger": "python3 qemutests/test_lvgl_runner.py delegated straight to the GUI QEMU suite",
-      "assertions": [
-        "the delegated GUI suite runs and archives the same evidence as the GUI suite entry"
-      ],
-      "failure_modes": [
-        "the delegated GUI suite fails or its evidence is missing"
-      ],
-      "primary": {
-        "layer": "qemu_e2e",
-        "source": "qemutests/test_lvgl_runner.py",
-        "selector": "gui",
-        "evidence": "SUITE_EXIT_0_AND_ARCHIVED_RESULT"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "merge",
-        "reason": "test_lvgl_runner.py was a 9-line alias that only re-exported qemutests.gui_test.main \u2014 it carried no assertion of its own, so its coverage is absorbed by the GUI suite entry.",
-        "replacement": "gui.qemu.suite"
-      }
-    },
-    {
       "id": "sched.fork.arch_validate",
       "owner": "host",
       "component": "sched",
@@ -12437,30 +12212,6 @@
       }
     },
     {
-      "id": "gui.gui.windowed",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "windowed",
-      "trigger": "host runner invokes test_gui_windowed.elf",
-      "assertions": [
-        "test_gui_windowed passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_windowed"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_windowed.c",
-        "selector": "test_gui_windowed",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host integration test verifying libgui GUI_MODE_WINDOWED and GUI_INPUT_WINDOWED over libwm and mock AF_UNIX+shm server"
-      }
-    },
-    {
       "id": "fs.tmpfs.memfd_seals",
       "owner": "host",
       "component": "fs",
@@ -12900,54 +12651,6 @@
       }
     },
     {
-      "id": "gui.timing.distribution_and_resize",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "timing",
-      "trigger": "host runner invokes test_gui_timing.elf",
-      "assertions": [
-        "test_gui_timing verifies 128-sample ring wraparound, exact nearest-rank p50/p95/p99/min/max/avg, stage timing accumulation, EAGAIN backoff exclusion, and resolution-change reset/isolation"
-      ],
-      "failure_modes": [
-        "percentile calculation mismatch, overflow, or missing resolution-change reset in gui_timing"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_lifecycle.c",
-        "selector": "test_gui_lifecycle",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying WB-4 unified frame timing subsystem (gui_timing) statistics and resolution-change isolation"
-      }
-    },
-    {
-      "id": "gui.lifecycle.surface_layer_oom_pool_exhaustion",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "lifecycle",
-      "trigger": "host runner invokes test_gui_lifecycle.elf",
-      "assertions": [
-        "test_gui_lifecycle verifies surface/layer refcounting, z-order compositing behind/above widgets, opacity/visibility/dirty-rect invalidation, 16 MiB surface budget enforcement, pool-to-mmap fallback, repeated create/destroy leak-freedom, pool exhaustion resilience, and zero-UAF platform teardown migration"
-      ],
-      "failure_modes": [
-        "refcount leak, UAF after platform destroy, budget accounting drift, or crash under pool/memory exhaustion in libgui"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_lifecycle.c",
-        "selector": "test_gui_lifecycle",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host integration test verifying WB-4 refcounted surface/layer lifecycle, 16 MiB budget, pool exhaustion, and zero-UAF platform teardown"
-      }
-    },
-    {
       "id": "memory.aarch64.pt_suite",
       "owner": "host",
       "component": "memory",
@@ -13020,56 +12723,6 @@
         "action": "unique",
         "reason": "Primary host unit test verifying dynamic devfs capacity and dispatch stability",
         "distinct_risk": "Covers VFS filesystem registry, inode/file ops, mount tree, dcache, devfs capacity, and devfs hierarchy in one aggregated host suite."
-      }
-    },
-    {
-      "id": "gui.widget.suite",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "widget_suite",
-      "trigger": "host runner invokes test_gui_widget_suite.elf",
-      "assertions": [
-        "test_gui_widget_suite passes all 83 internal test cases (widget, layout, appearance, event, focus)"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_widget_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_widget_suite.c",
-        "selector": "test_gui_widget_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module widget behavior",
-        "distinct_risk": "Covers native GUI widget lifecycle, layout, Material appearance, event bridge, and focus engine in one aggregated host suite."
-      }
-    },
-    {
-      "id": "gui.integration.suite",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "integration_suite",
-      "trigger": "host runner invokes test_gui_integration_suite.elf",
-      "assertions": [
-        "test_gui_integration_suite passes all 11 internal test cases (lvgl integration, font, widgets_ext)"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_integration_suite"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_integration_suite.c",
-        "selector": "test_gui_integration_suite",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module lvgl_integration behavior",
-        "distinct_risk": "Covers real LVGL integration/lifecycle/OOM, builtin A8/.gfont LRU font loader, and extended slider/textinput/scroll/icon widgets in one aggregated host suite."
       }
     },
     {
@@ -13950,30 +13603,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Static audit enforcing UDM driver model boundaries"
-      }
-    },
-    {
-      "id": "audit.gui.build",
-      "owner": "static",
-      "component": "gui",
-      "behavior": "build_audit",
-      "trigger": "python3 qemutests/gui_build_audit.py",
-      "assertions": [
-        "GUI library build artifacts and symbol exports pass audit"
-      ],
-      "failure_modes": [
-        "Unexpected GUI symbol export or linkage violation"
-      ],
-      "primary": {
-        "layer": "static",
-        "source": "qemutests/gui_build_audit.py",
-        "selector": "gui_build_audit",
-        "evidence": "EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Static audit verifying GUI build and symbol hygiene"
       }
     },
     {
@@ -15330,30 +14959,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying FONT-1 libgfx stb_truetype vector font engine"
-      }
-    },
-    {
-      "id": "gui.m3.widgets",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "m3_widgets_and_overlay_pool",
-      "trigger": "host runner invokes test_gui_m3_widgets.elf",
-      "assertions": [
-        "test_gui_m3_widgets verifies all 13 Material 3 widgets across light/dark and HiDPI scales, high-contrast focus ring, hit-test/keyboard transitions, and 16 MiB overlay pool OOM degradation"
-      ],
-      "failure_modes": [
-        "widget rendering regression, focus ring defect, hit-test/keyboard transition error, or overlay pool OOM crash/leak"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_m3_widgets.c",
-        "selector": "test_gui_m3_widgets",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying GUI-6A Phase 4 libgui Material 3 13 core widgets and 16 MiB overlay pool"
       }
     },
     {

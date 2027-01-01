@@ -1285,12 +1285,6 @@ def main():
             # monitor / resolution dispatch shape.
             from qemutests.terminal_present_test import test_terminal_present
             result = test_terminal_present(tester)
-        elif args.test_name == "gui":
-            # Task 7 of GUI-1 plan: GUI QEMU suite (LVGL platform backend,
-            # smoke, normal exit, wait quit, busy owner, killed owner, fatal owner)
-            # across SMP 1 and 2 matrix with QMP screendumps.
-            from qemutests.gui_test import test_gui
-            result = test_gui(tester)
         elif args.test_name == "gui-desktop":
             # Task 7 of GUI-3 plan: the Material desktop suite — offscreen
             # smoke, the desktop taking over the display, real PS/2 key

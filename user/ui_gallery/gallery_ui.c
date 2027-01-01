@@ -1,7 +1,7 @@
 /* user/ui_gallery/gallery_ui.c — Declarative MD3 Widget Gallery UI tree.
  *
  * Shared identically between /bin/ui_gallery and tools/tests/ui_gallery_golden_runner.c.
- * Consumes ONLY <ui/ui.h> and <ui/widgets.h> (zero libgui, zero libinput).
+ * Consumes ONLY <ui/ui.h> and <ui/widgets.h> (zero libinput).
  */
 #include "gallery_model.h"
 

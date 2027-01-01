@@ -24,7 +24,9 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <gfx.h>
+#include "gfx_client_policy.h"
 #include <uapi/fb.h>
 #include <uapi/gfx.h>
 
@@ -642,6 +644,62 @@ static int cmd_present_fault(void)
     return 0;
 }
 
+/* 9. watch: long-running gfx client for resolution/ownership tests.
+ *    Prints WATCH_READY after the first present, then keeps presenting so a
+ *    mode switch is observed via libgfx's ESTALE contract.  Transient EAGAIN
+ *    is retried; permanent failures print the shared policy reason and exit 1.
+ */
+static int cmd_watch(void)
+{
+    uint32_t w, h;
+    if (get_screen_dimensions(&w, &h) != 0) {
+        return 1;
+    }
+    gfx_handle_t *gh = gfx_open(0, 0, w, h);
+    if (!gh) {
+        fprintf(stderr, "watch: gfx_open failed (errno=%d)\n", errno);
+        return 1;
+    }
+    if (gfx_acquire(gh) != 0) {
+        fprintf(stderr, "watch: gfx_acquire failed (errno=%d)\n", errno);
+        gfx_close(gh);
+        return 1;
+    }
+    gfx_fill_rect(gh, 0, 0, w, h, 0x00181825u);
+    gfx_fill_rect(gh, 60, 60, 200, 60, 0x000B57D0u);
+    if (gfx_present(gh) != 0) {
+        int err = errno;
+        fprintf(stderr, "[display_owner] %s (errno=%d); exiting\n",
+                gfx_client_verdict_reason(gfx_client_classify(err)), err);
+        gfx_close(gh);
+        return 1;
+    }
+    printf("WATCH_READY\n");
+    fflush(stdout);
+
+    uint32_t tick = 0u;
+    for (;;) {
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 100000000L };
+        nanosleep(&ts, NULL);
+        gfx_fill_rect(gh, 0, 0, 1, 1,
+                      (tick++ & 1u) ? 0x00181825u : 0x00181826u);
+        errno = 0;
+        if (gfx_present(gh) == 0) {
+            continue;
+        }
+        int err = errno;
+        gfx_client_verdict_t verdict = gfx_client_classify(err);
+        if (verdict == GFX_CLIENT_RETRY) {
+            continue;
+        }
+        fprintf(stderr, "[display_owner] %s (errno=%d); exiting\n",
+                gfx_client_verdict_reason(verdict), err);
+        (void)gfx_release(gh);
+        gfx_close(gh);
+        return 1;
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -678,6 +736,8 @@ int main(int argc, char **argv)
         return cmd_readonly_mprotect();
     } else if (strcmp(sub, "present-fault") == 0) {
         return cmd_present_fault();
+    } else if (strcmp(sub, "watch") == 0) {
+        return cmd_watch();
     } else if (strcmp(sub, "exec-target") == 0) {
         return 0;
     } else if (strcmp(sub, "all") == 0) {

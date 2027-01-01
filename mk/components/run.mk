@@ -288,8 +288,7 @@ HELP_SEC_TEST := \
 	'test-qemu' '(x86-qemu)' 'QEMU E2E suite (SUITE=<phase-0|systest|inittab-phase|network|gfx|resolution|driver-model|monitor|terminal-present|gui|gui-desktop|intr-x86|arch10-capacity|arch6-fsstress>, CASE=<id> selects one systest case)' \
 	'test-qemu-usb-boot' '(x86-qemu)' 'USB boot gate (USB_BOOT_CASE=<readonly|dual|ahci|persistence|superspeed|hub>)' \
 	'test-host' '(x86-qemu)' 'os01_submake hosttests + pmm_boot_reservation_test.py' \
-	'test-static' '(x86-qemu)' 'All static audits (runtime, stack-canary, validate-kernel, runtime-link-order, kernel-runtime-link, syscall-boundary, kernel-layout, kernel-canary-contract, header-object, stack-frame, driver-model-boundary, gui-build, intr-dispatch, arch10-capacity, user-canary)' \
-	'test-gui-incremental' '(x86-qemu)' 'GUI library incremental contract (no-op rebuild, header-touch rebuild, staging orphan, generation publish)' \
+	'test-static' '(x86-qemu)' 'All static audits (runtime, stack-canary, validate-kernel, runtime-link-order, kernel-runtime-link, syscall-boundary, kernel-layout, kernel-canary-contract, header-object, stack-frame, driver-model-boundary, intr-dispatch, arch10-capacity, user-canary)' \
 	'test-kernel-selftest' '(x86-qemu)' 'QEMU built-in selftests (isolated selftest image, KERNEL_SELFTEST=1)' \
 	'test-aarch64' '(uefi)' 'aarch64 UEFI test (MODE=<smp|no-ack|gic-spi|sync-fault|m3-probe|sched|sched-ap|sched-wake|m1-*>)' \
 	'test-contract' '(rootfs|uefi)' 'Full build contract (PROFILE=<x86_64-clang|aarch64-clang>)'

@@ -21,11 +21,11 @@ SDK_INSTALL_STAMPS := $(STAMPS_DIR)/kernel-headers-install.stamp $(STAMPS_DIR)/l
 sysroot-sdk-stamps: $(SDK_INSTALL_STAMPS)
 
 # Stage set + libc arch.  Profiles may trim the stage list (the aarch64
-# sysroot stages only kernel-headers/libc/compat-libs — no libgfx/libgui/
+# sysroot stages only kernel-headers/libc/compat-libs — no libgfx/libui/libwm/
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
 # HOSTARCH from the ARCH command line).
 SYSROOT_ARCH   ?= x86_64
-SYSROOT_STAGES ?= kernel-headers libc libinput libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
+SYSROOT_STAGES ?= kernel-headers libc libinput libgfx libwm libui mbedtls zstd lz4 zlib sqlite3 compat-libs
 SYSROOT_STAMP_PREREQS := $(foreach s,$(SYSROOT_STAGES),$(STAMPS_DIR)/$(s)-install.stamp)
 
 # ── Content-gated staging stamps (R1) ─────────────────────────────
@@ -59,7 +59,7 @@ define stamp_check
 endef
 
 # staging_stamp_tail <stage> <component> <install-target> <extra sub-make
-# args> — the mechanical tail shared by the kernel-headers/libc/libgfx/gui
+# args> — the mechanical tail shared by the kernel-headers/libc/libgfx/libui
 # staging stamps: compare the input key the caller computed into $$in_key,
 # skip the staging sub-make when it is unchanged (and a manifest exists),
 # otherwise run the install and record the key, then run stamp_check. The
@@ -167,25 +167,6 @@ $(STAMPS_DIR)/libui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
 	  printf 'flags=%s\n' "$(RUNTIME_CFLAGS_user)"; \
 	} | sha256sum | awk '{print $$1}'); \
 	$(call staging_stamp_tail,libui,libui,install,)
-
-# ── libgui staging ───────────────────────────────────────────────
-$(STAMPS_DIR)/gui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
-                                 $(STAMPS_DIR)/libc-install.stamp \
-                                 $(STAMPS_DIR)/libinput-install.stamp \
-                                 $(STAMPS_DIR)/libgfx-install.stamp \
-                                 $(STAMPS_DIR)/libwm-install.stamp FORCE
-	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
-	@in_key=$$( { \
-	  find $(OS01_ROOT)/libgui -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
-	  if [ -f "$(STAMPS_DIR)/libinput-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libinput-install.stamp.receipt"; fi; \
-	  if [ -f "$(STAMPS_DIR)/libgfx-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libgfx-install.stamp.receipt"; fi; \
-	  if [ -f "$(STAMPS_DIR)/libwm-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libwm-install.stamp.receipt"; fi; \
-	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
-	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \
-	  printf 'user_cflags: %s\n' "$(RUNTIME_CFLAGS_user)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
-	$(call staging_stamp_tail,gui,libgui,install,)
 
 # ── mbedTLS / zstd / lz4 / zlib adapters: locked external target outputs ──
 # Target libraries and headers are imported from the materialized external

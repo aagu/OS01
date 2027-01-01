@@ -1,6 +1,6 @@
 /* libui/include/ui/widgets.h — MD3 Golden Widget Set for OS01 declarative UI.
  *
- * Pure C11, zero floating-point, zero libgui/libinput dependency.
+ * Pure C11, zero floating-point, zero libinput dependency.
  * All tokens sourced from <ui/theme.h>; responsive touch targets follow
  * ui_form_factor(ctx) (Desktop >= 1024dp, Compact [600,1024)dp, Mobile < 600dp).
  */

@@ -1690,26 +1690,25 @@ def _prod_cli_case(sess, log) -> list:
 
 
 def _start_client(sess) -> bool:
-    """Background a real test_lvgl client that reports its exit status.
+    """Background the libgfx test_display_owner watcher and report its exit status.
 
     The client's own exit code is emitted by the guest shell wrapper
-    (``RES_LVGL_EXIT=$?``) so the runner never has to guess a host-side PID.
+    (``RES_WATCH_EXIT=$?``) so the runner never has to guess a host-side PID.
     Returns True once the client has a live view and is in its present loop.
     """
     start = sess.mark()
     # ash gives background jobs /dev/null stdin. Use the display watcher:
     # it ignores stdin and periodically presents even while the UI is idle,
     # so a real layout change can invalidate the live view deterministically.
-    sess.send_line("{ /bin/test_lvgl --watch-display; echo RES_LVGL_EXIT=$?; } &")
-    if not sess.wait_for(r"LVGL compatibility smoke test succeeded", timeout=25,
-                         start=start):
+    sess.send_line("{ /bin/test_display_owner watch; echo RES_WATCH_EXIT=$?; } &")
+    if not sess.wait_for(r"WATCH_READY", timeout=25, start=start):
         return False
     # A ready line followed by an immediate exit is not a live client.
-    return re.search(r"RES_LVGL_EXIT=-?\d+", sess.output()[len(start):]) is None
+    return re.search(r"RES_WATCH_EXIT=-?\d+", sess.output()[len(start):]) is None
 
 
 def _client_estale_case(sess, log) -> list:
-    """A real long-running gfx client (test_lvgl) survives start, then a real
+    """A real long-running gfx client (test_display_owner watch) survives start, then a real
     layout switch invalidates its view: it must release its graphics view and
     exit non-zero with the stale-view diagnostic (spec §8.2 item 9).
 
@@ -1732,8 +1731,8 @@ def _client_estale_case(sess, log) -> list:
                          start=before):
         fail.append("client_estale_no_diagnostic")
     # ... and exit non-zero (captured by the guest shell wrapper).
-    sess.wait_for(r"RES_LVGL_EXIT=\d+", timeout=10, start=before)
-    em = re.search(r"RES_LVGL_EXIT=(-?\d+)", sess.output()[len(before):])
+    sess.wait_for(r"RES_WATCH_EXIT=\d+", timeout=10, start=before)
+    em = re.search(r"RES_WATCH_EXIT=(-?\d+)", sess.output()[len(before):])
     if em is None:
         fail.append("client_estale_no_exit_status")
     elif int(em.group(1)) == 0:
@@ -1951,7 +1950,7 @@ def _terminal_enomem_case(sess, log) -> list:
 
 
 def _client_eagain_case(sess, log) -> list:
-    """A real gfx client (test_lvgl) hits a transient EAGAIN while a mode SET
+    """A real gfx client (test_display_owner watch) hits a transient EAGAIN while a mode SET
     drains behind a held writer lease, stays alive, and keeps its view valid
     (spec §8.2 item 5).
 
@@ -1984,7 +1983,7 @@ def _client_eagain_case(sess, log) -> list:
     # The client must NOT have exited on the transient failure, and must not
     # have taken the stale-view path (which only a generation change triggers).
     seen = sess.output()[len(post_client):]
-    if re.search(r"RES_LVGL_EXIT=", seen):
+    if re.search(r"RES_WATCH_EXIT=", seen):
         fail.append("eagain_client_exited_on_transient")
     if "display mode changed, restart the app" in seen:
         fail.append("eagain_client_estale_during_transient")
@@ -2002,8 +2001,8 @@ def _client_eagain_case(sess, log) -> list:
     if not sess.wait_for(r"display mode changed, restart the app", timeout=10,
                          start=before):
         fail.append("eagain_client_view_lost")
-    sess.wait_for(r"RES_LVGL_EXIT=\d+", timeout=10, start=before)
-    em = re.search(r"RES_LVGL_EXIT=(-?\d+)", sess.output()[len(before):])
+    sess.wait_for(r"RES_WATCH_EXIT=\d+", timeout=10, start=before)
+    em = re.search(r"RES_WATCH_EXIT=(-?\d+)", sess.output()[len(before):])
     if em is None:
         fail.append("eagain_client_no_estale_exit")
     elif int(em.group(1)) == 0:
@@ -2743,7 +2742,7 @@ class CheckHelpersTest(unittest.TestCase):
 
 
 class ClientStartupTest(unittest.TestCase):
-    READY = "[TEST PASS] LVGL compatibility smoke test succeeded.\n"
+    READY = "WATCH_READY\n"
 
     class Session:
         def __init__(self, prior="", fresh=""):
@@ -2768,16 +2767,16 @@ class ClientStartupTest(unittest.TestCase):
     def test_early_exit_after_ready_is_not_a_live_client(self):
         for code in (0, 1, 139):
             with self.subTest(code=code):
-                sess = self.Session(fresh=self.READY + f"RES_LVGL_EXIT={code}\n")
+                sess = self.Session(fresh=self.READY + f"RES_WATCH_EXIT={code}\n")
                 self.assertFalse(_start_client(sess))
 
     def test_fresh_ready_ignores_old_exit(self):
-        sess = self.Session(prior=self.READY + "RES_LVGL_EXIT=1\n",
+        sess = self.Session(prior=self.READY + "RES_WATCH_EXIT=1\n",
                             fresh=self.READY)
         self.assertTrue(_start_client(sess))
 
     def test_exit_without_ready_is_not_started(self):
-        self.assertFalse(_start_client(self.Session(fresh="RES_LVGL_EXIT=1\n")))
+        self.assertFalse(_start_client(self.Session(fresh="RES_WATCH_EXIT=1\n")))
 
 
 class ParseHelpersTest(unittest.TestCase):

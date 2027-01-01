@@ -4,7 +4,7 @@
   "conflicts": [],
   "depends": [
     "libc",
-    "libgui"
+    "gui-libs"
   ],
   "description": "OS01 validation and test programs",
   "domain": "runtime",
@@ -75,21 +75,6 @@
       "path": "/bin/test_gfx"
     },
     {
-      "from": "artifact/test_gui_fault.elf",
-      "mode": "0755",
-      "path": "/bin/test_gui_fault"
-    },
-    {
-      "from": "artifact/test_gui_input.elf",
-      "mode": "0755",
-      "path": "/bin/test_gui_input"
-    },
-    {
-      "from": "artifact/test_lvgl.elf",
-      "mode": "0755",
-      "path": "/bin/test_lvgl"
-    },
-    {
       "from": "artifact/test_map_shared.elf",
       "mode": "0755",
       "path": "/bin/test_map_shared"
@@ -117,7 +102,7 @@
   "links": [],
   "name": "tests",
   "protected": false,
-  "revision": 2,
+  "revision": 3,
   "services": [],
   "startup": [],
   "test_only": false,

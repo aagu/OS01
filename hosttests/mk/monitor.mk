@@ -333,7 +333,7 @@ LINK_GROUP_aarch64-thermal-suite := \
 	$(TEST_BLD)/dtb_parse_thermal_production.o \
 	$(TEST_BLD)/aarch64_thermal_decode_production.o
 
-# WB-2: decoupled monitor windowed text formatters (zero libgui/libwm deps)
+# WB-2: decoupled monitor windowed text formatters (zero libui/libwm deps)
 $(TEST_BLD)/monitor_wm_fmt_production.o: $(TESTS_DIR)/user/monitor/monitor_wm_fmt.c \
 		$(TESTS_DIR)/user/monitor/monitor_wm_fmt.h \
 		$(TESTS_DIR)/user/monitor/model.h \

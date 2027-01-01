@@ -120,7 +120,6 @@ LIBINPUT_BUILD_DIR := $(BUILD_DIR)/libinput
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx
 LIBWM_BUILD_DIR  := $(BUILD_DIR)/libwm
 LIBUI_BUILD_DIR  := $(BUILD_DIR)/libui
-LIBGUI_BUILD_DIR := $(BUILD_DIR)/libgui
 # Compile-affecting variant (OS01_SYSTEST / FB_RESOLUTION_TEST / USER_DEBUG
 # re-key the user dirs).
 # project.mk sets USER_VARIANT before including this profile; the ?= default
