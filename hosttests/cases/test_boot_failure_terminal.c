@@ -46,7 +46,7 @@ const struct devfs_ops tty_magic_ops = {0};
 const struct devfs_ops tty_phys_ops = {0};
 
 /* Stubs for pty.c external dependencies */
-spinlock_T pty_lock = {1};
+spinlock_T pty_lock = SPINLOCK_INIT;
 pipe_t *pipe_alloc(void) { return NULL; }
 void pipe_free(pipe_t *p) { (void)p; }
 file_t *file_alloc(void) { return NULL; }

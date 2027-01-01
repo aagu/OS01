@@ -40,8 +40,8 @@ task_t *gfx_test_current = &test_task;
 uint64_t volatile jiffies;
 /* ── Global task list / lock stubs ── */
 gfx_test_task_union_t init_task_union;
-spinlock_T task_list_lock = { .lock = 1L };
-spinlock_T serial_lock = { .lock = 1L };
+spinlock_T task_list_lock = SPINLOCK_INIT;
+spinlock_T serial_lock = SPINLOCK_INIT;
 
 list_t *task_list_next(list_t *pos)
 {
@@ -64,9 +64,9 @@ int signal_pgrp(pid_t target, int sig)
         g_sig_nums[g_sig_count] = sig;
     }
     g_sig_count++;
-    if (g_active_tty && g_active_tty->fg_pgrp_lock.lock == 0L)
+    if (g_active_tty && spin_is_locked(&g_active_tty->fg_pgrp_lock))
         g_lock_held_at_sig++;
-    if (g_active_pty && g_active_pty->state_lock.lock == 0L)
+    if (g_active_pty && spin_is_locked(&g_active_pty->state_lock))
         g_lock_held_at_sig++;
     return 0;
 }

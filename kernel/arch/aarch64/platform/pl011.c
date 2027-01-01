@@ -73,8 +73,8 @@ static struct uart_port      s_a64_console_port = {
     .ops       = &uart_pl011_ops,
     .baud_rate = PL011_BAUD_RATE,
     .flags     = UART_F_CONSOLE | UART_F_CRLF_ON_LF,
-    .tx_lock   = { 1 },
-    .rx_lock   = { 1 },
+    .tx_lock   = SPINLOCK_INIT,
+    .rx_lock   = SPINLOCK_INIT,
 };
 static bool     s_a64_port_registered;
 /* Cached in high-half .bss during early boot while TTBR0 still maps

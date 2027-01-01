@@ -53,7 +53,7 @@ static void construct_cpu_stays_offline(void)
 
     /* Runqueue scaffolding valid: empty rbtree, unlocked rq_lock. */
     assert_true(percpu_data[1].run_queue.rb_node == NULL);
-    assert_true(percpu_data[1].rq_lock.lock == 1L);
+    assert_true(!spin_is_locked(&percpu_data[1].rq_lock));
 
     /* Construction is pure data preparation: no machine base install. */
     assert_true(boot_cpu_test_base_install_calls == 0);

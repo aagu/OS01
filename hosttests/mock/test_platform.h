@@ -103,6 +103,12 @@ extern uint32_t num_cpus;
 #define _ARCH_SPINLOCK_H 1
 #endif
 typedef struct { unsigned long lock; } spinlock_T;
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 /* Optional host-test observation point for fd-lock lifetime tests. */
 void poll_test_spinlock_acquire(spinlock_T *lock) __attribute__((weak));
 void poll_test_spinlock_release(spinlock_T *lock) __attribute__((weak));

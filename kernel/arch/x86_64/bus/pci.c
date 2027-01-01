@@ -21,7 +21,7 @@
 #define PCI_CONFIG_ADDR  0xCF8
 #define PCI_CONFIG_DATA  0xCFC
 
-static spinlock_T s_pci_lock = { .lock = 1L };
+static spinlock_T s_pci_lock = SPINLOCK_INIT;
 
 static inline uint32_t pci_make_addr(uint8_t bus, uint8_t slot, uint8_t fn, uint16_t offset)
 {

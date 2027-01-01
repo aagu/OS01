@@ -13,7 +13,7 @@
 // Both use irqsave to avoid same-CPU deadlock when a lock is
 // held by task context and an interrupt handler tries to
 // acquire it.
-static spinlock_T log_lock = {1};
+static spinlock_T log_lock = SPINLOCK_INIT;
 
 // ── Global level ──────────────────────────────────────────
 // Unified default for both arches: LOG_DEBUG keeps debug_<channel>()

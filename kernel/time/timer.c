@@ -30,7 +30,7 @@ typedef struct {
 
 uint64_t volatile jiffies;
 timer_t timer_list_head;
-static spinlock_T timer_lock = { .lock = 1L };
+static spinlock_T timer_lock = SPINLOCK_INIT;
 
 static void timer_insert_locked(timer_t *timer)
 {

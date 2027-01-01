@@ -40,7 +40,7 @@ static task_t g_current;
 task_t *host_test_current = &g_current;
 mm_t init_mm;
 uint32_t num_cpus = 2;
-spinlock_T task_list_lock = {1};
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 void *fpu_area_alloc(void)
 {

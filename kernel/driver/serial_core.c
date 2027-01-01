@@ -21,7 +21,7 @@ static struct uart_port *s_console_port;
  * compatibility during the phased migration.  The console port shares
  * serial_lock as its TX lock so callers holding serial_lock and callers
  * using serial_core_putc() serialize on the exact same lock. */
-spinlock_T serial_lock = {1};
+spinlock_T serial_lock = SPINLOCK_INIT;
 
 static inline spinlock_T *port_tx_lock(struct uart_port *port)
 {

@@ -47,7 +47,7 @@ struct exec_retire_freed_rec {
     uint64_t birth_id;
 };
 
-static spinlock_T g_rec_lock = { 1L };
+static spinlock_T g_rec_lock = SPINLOCK_INIT;
 static bool g_rec_armed;
 static struct exec_retire_rec g_recs[EXEC_RETIRE_MAX_EVENTS];
 static unsigned g_rec_count;
@@ -96,7 +96,7 @@ void exec_retire_test_task_freed(int64_t pid, uint64_t birth_id)
 
 #define ER_STACK_PAGES USER_PRODUCT_STACK_PAGES
 
-static spinlock_T g_er_stack_lock = { 1L };
+static spinlock_T g_er_stack_lock = SPINLOCK_INIT;
 static uintptr_t g_er_stack_root;
 static bool g_er_stack_armed;
 static bool g_er_stack_ranged;      /* VA 窗口与受控旧 root 的 PA 基线已就位 */

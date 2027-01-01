@@ -89,7 +89,7 @@ static void test_early_bsp_slot_and_migration(void)
         assert_eq(i, percpu_data[i].cpu_id);
         assert_true(percpu_data[i].self == (uint64_t)(uintptr_t)&percpu_data[i]);
         assert_true(percpu_data[i].run_queue.rb_node == NULL);
-        assert_eq(1L, percpu_data[i].rq_lock.lock);
+        assert_false(spin_is_locked(&percpu_data[i].rq_lock));
     }
 
     /* Dynamic table bounds: slot 0 accepted, end address (&percpu_data[4]) rejected */

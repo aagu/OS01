@@ -27,6 +27,12 @@ typedef struct
     __volatile__ unsigned long lock;   /* 1: unlock, 0: lock */
 } spinlock_T;
 
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 static inline void spin_init(spinlock_T *lock)      { lock->lock = 1L; }
 static inline void spin_lock(spinlock_T *lock)      { (void)lock; }
 static inline void spin_unlock(spinlock_T *lock)    { lock->lock = 1L; }

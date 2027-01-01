@@ -271,7 +271,7 @@ static unsigned mock_current_cpu = 0;
 void *arch_this_cpu_ptr(void) { return &percpu_data[mock_current_cpu]; }
 task_t *user_init_task = NULL;
 int64_t user_init_pid = 0;
-spinlock_T task_list_lock = {1};
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 void *fpu_area_alloc(void)
 {

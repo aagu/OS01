@@ -156,8 +156,8 @@ _Static_assert(AARCH64_PT_AP_USER_RO == 0xC0,
  * spin_lock_irqsave disables IRQs around the CAS spin, which would
  * block the TLB IPI handler from running on the spinning CPU and
  * deadlock the shootdown ack wait.  Waiters keep IRQs enabled. */
-static spinlock_T pt_locks[64]    = { [0 ... 63] = { .lock = 1UL } };
-static spinlock_T pt_upper_lock   = { .lock = 1UL };
+static spinlock_T pt_locks[64]    = { [0 ... 63] = SPINLOCK_INIT };
+static spinlock_T pt_upper_lock   = SPINLOCK_INIT;
 
 /* Idempotent re-init: spin_init() writes 1UL to lock->lock.  Called
  * once from arch_vmm_init() so the locks are also unconditionally

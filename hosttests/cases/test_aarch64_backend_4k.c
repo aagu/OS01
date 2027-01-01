@@ -736,6 +736,9 @@ TEST_FUNC(test_backend_unmap_2m_empty_slot_linux_enoent)
 
 /* Stub-side helpers (defined in mock/vmm_gate_test_stubs.c). */
 void vmm_test_user_mm_set_owned_root(uint64_t *root);
+void vmm_test_user_mm_reset_counts(void);
+unsigned vmm_test_user_mm_owns_root_calls(void);
+unsigned vmm_test_user_mm_root_busy_calls(void);
 void vmm_test_user_mm_set_busy(int busy);
 bool pmm_4k_page_allocated(uint64_t pa);   /* mock/vmm_gate_test_stubs.c */
 void vmm_test_pmm_reset(void);
@@ -1516,7 +1519,97 @@ HOST_CASE(aarch64_backend_4k, test_user_vm_replace_cow_contract, NULL, test_user
 HOST_CASE(aarch64_backend_4k, test_backend_walk_4k_gates_and_4bit_protnone_roundtrip, NULL, test_backend_walk_4k_gates_and_4bit_protnone_roundtrip, NULL);
 HOST_CASE(aarch64_backend_4k, test_cow_replace_prewrite_failure, NULL, test_cow_replace_prewrite_failure, NULL);
 HOST_CASE(aarch64_backend_4k, test_cow_replace_postwrite_mismatch, NULL, test_cow_replace_postwrite_mismatch, NULL);
+TEST_FUNC(test_backend_user_batch_admission_and_ops)
+{
+    mock_pool_reset();
+    vmm_test_pmm_reset();
+
+    uint64_t *root = fresh_managed_user_root();
+    assert_not_null(root);
+
+    /* Reject NULL out handle. */
+    assert_eq(-EINVAL, arch_vmm_user_batch_begin(root, true, NULL));
+
+    /* Reject kernel_map root (batch is strictly for detached user roots). */
+    struct aarch64_vmm_user_batch bad = { .pgdir = root, .write = true, .valid = true };
+    kernel_map = (ptbl_t)root;
+    assert_eq(-EINVAL, arch_vmm_user_batch_begin(root, true, &bad));
+    assert_false(bad.valid);
+    kernel_map = NULL;
+
+    /* Reject unknown / unowned root. */
+    uint64_t fake_root = 0;
+    assert_eq(-EINVAL, arch_vmm_user_batch_begin(&fake_root, true, &bad));
+    assert_false(bad.valid);
+
+    /* Reject busy / published root on write admission. */
+    vmm_test_user_mm_set_busy(1);
+    assert_eq(-EBUSY, arch_vmm_user_batch_begin(root, true, &bad));
+    assert_false(bad.valid);
+    vmm_test_user_mm_set_busy(0);
+
+    /* Reject invalid or read-only batch handles on write ops. */
+    struct aarch64_vmm_user_batch ro_batch;
+    assert_eq(0, arch_vmm_user_batch_begin(root, false, &ro_batch));
+    assert_true(ro_batch.valid);
+    assert_eq(-EINVAL, arch_vmm_user_batch_map_4k(&bad, 0x5000ULL, TEST_USER_VA, VM_USER_RW | VM_NO_EXEC));
+    assert_eq(-EINVAL, arch_vmm_user_batch_map_4k(&ro_batch, 0x5000ULL, TEST_USER_VA, VM_USER_RW | VM_NO_EXEC));
+    assert_eq(-EINVAL, arch_vmm_user_batch_update_4k(&ro_batch, 0x5000ULL, TEST_USER_VA, VM_USER_RO | VM_NO_EXEC, NULL, NULL));
+    assert_eq(-EINVAL, arch_vmm_user_batch_unmap_4k(&ro_batch, TEST_USER_VA, NULL, NULL));
+
+    /* O(1) admission across 8 map + 8 update (incl. PROTNONE) + 8 unmap ops. */
+    vmm_test_user_mm_reset_counts();
+    struct aarch64_vmm_user_batch batch;
+    assert_eq(0, arch_vmm_user_batch_begin(root, true, &batch));
+    assert_true(batch.valid);
+    assert_eq(1u, vmm_test_user_mm_owns_root_calls());
+    assert_eq(1u, vmm_test_user_mm_root_busy_calls());
+
+    for (unsigned i = 0; i < 8u; i++) {
+        uint64_t pa = 0x10000ULL + (uint64_t)i * 0x1000ULL;
+        uint64_t va = TEST_USER_VA + (uint64_t)i * 0x1000ULL;
+        vmm_test_pmm_mark(pa);
+        assert_eq(0, arch_vmm_user_batch_map_4k(&batch, pa, va,
+                                                VM_USER_RW | VM_NO_EXEC));
+    }
+    for (unsigned i = 0; i < 8u; i++) {
+        uint64_t pa = 0x10000ULL + (uint64_t)i * 0x1000ULL;
+        uint64_t va = TEST_USER_VA + (uint64_t)i * 0x1000ULL;
+        uint64_t old_pa = 0;
+        uint32_t old_vm = 0;
+        uint32_t next_vm = (i & 1u) ? (VM_PROTNONE | VM_SHARED_REF)
+                                    : (VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW);
+        assert_eq(0, arch_vmm_user_batch_update_4k(&batch, pa, va, next_vm,
+                                                   &old_pa, &old_vm));
+        assert_eq(pa, old_pa);
+        assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), old_vm);
+    }
+    for (unsigned i = 0; i < 8u; i++) {
+        uint64_t pa = 0x10000ULL + (uint64_t)i * 0x1000ULL;
+        uint64_t va = TEST_USER_VA + (uint64_t)i * 0x1000ULL;
+        uint64_t got_pa = 0;
+        uint32_t got_vm = 0;
+        int rc = arch_vmm_user_batch_unmap_4k(&batch, va, &got_pa, &got_vm);
+        assert_eq(pa, got_pa);
+        if (i & 1u) {
+            assert_eq(AARCH64_PT_EPROT_NONE, rc);
+            assert_eq((uint32_t)(VM_PROTNONE | VM_SHARED_REF), got_vm);
+        } else {
+            assert_eq(0, rc);
+            assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW), got_vm);
+        }
+    }
+
+    /* All 24 bulk leaf ops still only triggered 1 owns_root + 1 root_busy check. */
+    assert_eq(1u, vmm_test_user_mm_owns_root_calls());
+    assert_eq(1u, vmm_test_user_mm_root_busy_calls());
+
+    vmm_test_user_mm_set_owned_root(NULL);
+    vmm_test_pmm_reset();
+}
+
 HOST_CASE(aarch64_backend_4k, test_user_stack_writer_across_l2_boundary, NULL, test_user_stack_writer_across_l2_boundary, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_batch_admission_and_ops, NULL, test_backend_user_batch_admission_and_ops, NULL);
 
 __attribute__((constructor))
 static void aarch64_backend_4k_host_init(void)

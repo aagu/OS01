@@ -54,7 +54,7 @@ typedef struct devfs_node {
     struct devfs_node      *retired_next;          // retired list for safe in-flight lookup
 } devfs_node_t;
 
-static spinlock_T devfs_lock = { 1 };
+static spinlock_T devfs_lock = SPINLOCK_INIT;
 static devfs_node_t devfs_root = {
     .name = "",
     .id   = 0,
@@ -1474,7 +1474,7 @@ struct devfs_publisher_entry {
     bool               published;
 };
 
-static spinlock_T s_pub_lock = { 1 };
+static spinlock_T s_pub_lock = SPINLOCK_INIT;
 static struct devfs_publisher_entry s_publishers[DEVFS_MAX_PUBLISHERS];
 static unsigned int s_publisher_count = 0;
 static bool s_publishers_ready = false;

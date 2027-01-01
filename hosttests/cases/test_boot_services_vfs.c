@@ -88,7 +88,7 @@ union task_union init_task_union;
 percpu_t percpu_data[2];
 
 uint32_t num_cpus = 2;
-spinlock_T task_list_lock = {1};
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 void *fpu_area_alloc(void)
 {

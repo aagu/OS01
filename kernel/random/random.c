@@ -30,7 +30,7 @@
 static uint8_t  pool_key[32];
 static uint64_t pool_blk;
 static uint64_t pool_bytes_since_reseed;
-static spinlock_T pool_lock = { .lock = 1L };
+static spinlock_T pool_lock = SPINLOCK_INIT;
 static bool random_ready;
 /* Pool seeded quality (AAGU-5.6 fix): tracks how the pool_key was first
  * populated so callers like arch_random_get_strong() can use the pool

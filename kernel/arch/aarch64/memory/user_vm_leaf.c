@@ -80,6 +80,18 @@ int arch_user_vm_remove(uint64_t *root, uint64_t va, struct user_vm_leaf *out)
     return normalize_leaf(rc, pa, vm, out);
 }
 
+int arch_user_vm_remove_batch(const struct aarch64_vmm_user_batch *batch,
+                              uint64_t va, struct user_vm_leaf *out)
+{
+    if (!out)
+        return -EINVAL;
+
+    uint64_t pa = 0;
+    uint32_t vm = 0;
+    int rc = arch_vmm_user_batch_unmap_4k(batch, va, &pa, &vm);
+    return normalize_leaf(rc, pa, vm, out);
+}
+
 /* Checked COW replacement: the policy names this adapter entry; the
  * M3 backend owns the root gate, the old-leaf check and the actual
  * break-before-make replacement. */

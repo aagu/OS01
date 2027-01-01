@@ -4,7 +4,7 @@
  * clocksource inactive so it falls back to the jiffies timeline. */
 #include "poll_test_runtime.h"
 
-spinlock_T task_list_lock = { .lock = 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 poll_test_task_union_t init_task_union = {
     .task = {
         .list = { &init_task_union.task.list, &init_task_union.task.list },

@@ -28,6 +28,7 @@ static inline long spin_trylock(spinlock_T *l) {
     l->lock = 0;
     return 1;
 }
+static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_unlock(spinlock_T *l) { l->lock = 1; }
 #endif
 
@@ -253,6 +254,6 @@ void testchan_reset_for_test(void)
     g_tc_backend = NULL;
     g_tc_seq = 0u;
     g_tc_early_len = 0u;
-    g_tc_lock.lock = 1UL;
+    spin_init(&g_tc_lock);
 }
 #endif

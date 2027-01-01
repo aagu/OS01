@@ -63,6 +63,10 @@ static inline void spin_unlock(spinlock_T *l) {
     __atomic_clear(&l->lock, __ATOMIC_RELEASE);
 }
 
+static inline bool spin_is_locked(const spinlock_T *l) {
+    return __atomic_load_n(&l->lock, __ATOMIC_RELAXED) != 0;
+}
+
 static inline long spin_trylock(spinlock_T *l) {
     int expected = 0;
     return __atomic_compare_exchange_n(&l->lock, &expected, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? 1 : 0;

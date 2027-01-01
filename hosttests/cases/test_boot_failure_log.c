@@ -44,7 +44,7 @@ static int jump_on_halt = 0;
 /* Capture sink: kernel/log/log.c emits each formatted byte via
  * write_serial_unlocked() while holding serial_lock (a no-op on the
  * host — there is no UART here). */
-spinlock_T serial_lock = { 1 };
+spinlock_T serial_lock = SPINLOCK_INIT;
 
 void write_serial_unlocked(char c)
 {

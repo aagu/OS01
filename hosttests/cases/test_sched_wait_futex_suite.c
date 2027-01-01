@@ -143,7 +143,7 @@ static void test_wq_init(void)
     wait_queue_t wq;
     wait_queue_init(&wq);
     CHECK(list_is_empty(&wq.head));
-    CHECK(wq.lock.lock == 1);
+    CHECK(!spin_is_locked(&wq.lock));
     END_TEST();
 }
 

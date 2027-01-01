@@ -37,7 +37,7 @@ typedef struct user_mm_record {
 } user_mm_record_t;
 
 static user_mm_record_t *user_mm_records;
-static spinlock_T user_mm_records_lock = { .lock = 1UL };
+static spinlock_T user_mm_records_lock = SPINLOCK_INIT;
 
 /* Root PA ⇄ direct-map pointer conversion (spec: pgdir holds the PA,
  * the M3 primitives receive direct-map pointers). */

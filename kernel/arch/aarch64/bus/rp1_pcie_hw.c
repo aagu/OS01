@@ -24,7 +24,7 @@ void *aarch64_rp1_test_pa_to_va(uint64_t pa);
 #endif
 
 static struct aarch64_rp1_irq_platform s_platform;
-static spinlock_T s_cfg_lock = { 1 };
+static spinlock_T s_cfg_lock = SPINLOCK_INIT;
 
 extern int aarch64_pcie_register_rp1_root(
     const struct aarch64_rp1_irq_platform *p,

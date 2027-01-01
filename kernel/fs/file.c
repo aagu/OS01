@@ -49,7 +49,7 @@ void pipe_wake_readers(pipe_t *p);
 void pipe_wake_writers(pipe_t *p);
 
 // ── PTY allocation lock ─────────────────────────────────────
-spinlock_T pty_lock = { 1 };
+spinlock_T pty_lock = SPINLOCK_INIT;
 
 #include <net/socket.h>
 

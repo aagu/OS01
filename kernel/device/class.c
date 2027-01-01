@@ -22,7 +22,7 @@ struct class_node_slot {
     bool                     in_use;
 };
 
-static spinlock_T s_class_lock = { .lock = 1UL };
+static spinlock_T s_class_lock = SPINLOCK_INIT;
 static struct class_node_slot s_slots[DEVICE_MAX_DEVICES];
 static bool s_classes_initialized = false;
 static bool s_devfs_ready = false;

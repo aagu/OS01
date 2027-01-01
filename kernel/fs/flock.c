@@ -40,7 +40,7 @@ typedef struct flock_entry {
     uint64_t            end;    // inclusive; UINT64_MAX means "to EOF"
 } flock_entry_t;
 
-static spinlock_T     g_flock_lock = { .lock = 1L };
+static spinlock_T     g_flock_lock = SPINLOCK_INIT;
 static flock_entry_t *g_flock_head = NULL;
 static uint32_t       g_flock_count = 0;
 static wait_queue_t   g_flock_wq;

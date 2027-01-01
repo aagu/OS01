@@ -48,7 +48,7 @@ task_t *gfx_test_current = &test_task;
 #define current gfx_test_current
 
 gfx_test_task_union_t init_task_union;
-spinlock_T task_list_lock = { .lock = 1L };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 uint64_t volatile jiffies;
 
@@ -98,7 +98,7 @@ void pty_test_state_release(spinlock_T *lock)
 
 static bool termios_copy_is_locked(void)
 {
-    if (g_observe_termios && g_active_pty->state_lock.lock == 0L) {
+    if (g_observe_termios && spin_is_locked(&g_active_pty->state_lock)) {
         g_copy_while_locked++;
         return true;
     }
@@ -115,7 +115,7 @@ int signal_pgrp(pid_t target, int sig)
         /* Under OS01 convention: 1 = unlocked, 0 = locked.
          * If lock was held during signal delivery, lock == 0.
          * We set g_signal_state_lock_held_at_call to 1 if held, 0 if unlocked. */
-        g_signal_state_lock_held_at_call = (g_active_pty->state_lock.lock == 0L) ? 1 : 0;
+        g_signal_state_lock_held_at_call = spin_is_locked(&g_active_pty->state_lock) ? 1 : 0;
     } else {
         g_signal_state_lock_held_at_call = -1;
     }

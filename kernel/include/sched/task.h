@@ -345,7 +345,7 @@ extern uint64_t sched_bsp_early_cpumask_word;
     .allowed_cpus = { .bits = &sched_bsp_early_cpumask_word }, /* BSP idle stays on cpu 0 forever */ \
     .nofile_soft = OS01_NOFILE_CAPACITY, \
     .nofile_hard = OS01_NOFILE_CAPACITY, \
-    .nofile_lock = { .lock = 1L }, \
+    .nofile_lock = SPINLOCK_INIT, \
     .it_real = { .list = { &(task).it_real.list, &(task).it_real.list }, \
                  .type = TIMER_TYPE_ITIMER_REAL }, \
 }

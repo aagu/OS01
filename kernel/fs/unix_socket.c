@@ -98,7 +98,7 @@ struct unix_sock {
     list_t            accept_poll;
 };
 
-static spinlock_T        g_unix_bind_lock = { .lock = 1UL };
+static spinlock_T        g_unix_bind_lock = SPINLOCK_INIT;
 static struct unix_sock *g_unix_bind_table[UNIX_MAX_BOUND];
 
 #ifdef OS01_HOST_TEST

@@ -36,6 +36,11 @@ static inline void spin_unlock(spinlock_T *lock)
         lock->lock = 0;
 }
 
+static inline bool spin_is_locked(const spinlock_T *lock)
+{
+    return lock && lock->lock != 0;
+}
+
 static inline bool spin_trylock(spinlock_T *lock)
 {
     if (!lock || lock->lock)

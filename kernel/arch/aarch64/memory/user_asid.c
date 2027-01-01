@@ -14,7 +14,7 @@
 #endif
 
 static uint64_t g_asid_bitmap[4] = { 1ULL, 0ULL, 0ULL, 0ULL }; /* bit 0 reserved */
-static spinlock_T g_asid_lock = { .lock = 1UL };
+static spinlock_T g_asid_lock = SPINLOCK_INIT;
 
 static inline bool asid_is_set_locked(uint8_t asid)
 {

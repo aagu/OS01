@@ -8,7 +8,14 @@
  * Public spin locks always inhibit preemption. The raw primitives used by
  * lockdep itself stay outside both accounting and dependency tracking.
  */
+#include <stdbool.h>
 #include <sched/preempt.h>
+
+static inline bool __attribute__((always_inline))
+spin_is_locked(const spinlock_T *lock)
+{
+    return raw_spin_is_locked(lock);
+}
 
 #ifndef CONFIG_KERNEL_LOCKDEP
 

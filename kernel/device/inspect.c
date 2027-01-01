@@ -16,7 +16,7 @@ extern void *kmalloc(size_t size) __attribute__((weak));
 extern size_t kfree(void *ptr) __attribute__((weak));
 
 static struct root_device_diag s_root_diag;
-static spinlock_T s_inspect_fallback_lock = { .lock = 1UL };
+static spinlock_T s_inspect_fallback_lock = SPINLOCK_INIT;
 static struct device_snapshot s_inspect_fallback_snap;
 
 static void copy_str(char *dst, size_t dst_sz, const char *src)

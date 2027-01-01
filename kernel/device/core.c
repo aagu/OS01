@@ -23,7 +23,7 @@ extern const char *pci_device_driver_name(const struct pci_device *pdev) __attri
 extern unsigned int pci_udm_omitted_count(void) __attribute__((weak));
 extern bool device_class_snapshot_node(const struct device *dev, char *devfs_path, size_t path_cap) __attribute__((weak));
 
-static spinlock_T s_registry_lock = { .lock = 1UL };
+static spinlock_T s_registry_lock = SPINLOCK_INIT;
 static uint64_t s_next_device_id = 1;
 static uint64_t s_next_reg_seq = 1;
 static bool s_device_core_initialized = false;

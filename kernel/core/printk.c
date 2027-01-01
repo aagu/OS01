@@ -481,7 +481,7 @@ psf2_t *font = (psf2_t *)&_binary_kernel_font_psf_start;
  * the start.  The literal .lock/.lock shape works for both the real
  * arch headers and the host-test mock spinlock_T. */
 position Pos = {
-    .lock = { .lock = 1UL },
+    .lock = SPINLOCK_INIT,
 };
 
 /* Boot-time Pos initialisation shared by both architectures (declared in

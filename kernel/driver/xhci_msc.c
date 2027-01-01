@@ -46,7 +46,7 @@ struct xhci_msc_ctx {
 };
 
 static struct xhci_msc_ctx s_msc_ctxs[XHCI_MSC_MAX_DISKS];
-static spinlock_T s_msc_lock = { 1 };
+static spinlock_T s_msc_lock = SPINLOCK_INIT;
 
 static int xhci_msc_control_no_data(void *ctx, uint8_t request_type, uint8_t request,
                                     uint16_t value, uint16_t index)

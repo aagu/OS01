@@ -483,11 +483,9 @@ fail:
 static void aarch64_boot_fb_init(const struct boot_context *handoff)
 {
     /* printk_boot_fb_init() runs spin_init(&Pos.lock) on every boot path —
-     * including the no-framebuffer branch — because color_printk callers
-     * (slab.c error paths) will spin_lock(&Pos.lock) unconditionally.  BSS
-     * zero-init leaves .lock == 0, which means LOCKED per spinlock_T's
-     * contract (1=unlocked); the explicit init keeps the lock usable on
-     * every code path. */
+     * including the no-framebuffer branch — so Pos.lock is explicitly
+     * initialized before color_printk callers (e.g. slab.c error paths)
+     * acquire it. */
     if (handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER) {
         struct GRAPHICS_INFO gfx_copy = handoff->graphics;
         printk_boot_fb_init(&gfx_copy);

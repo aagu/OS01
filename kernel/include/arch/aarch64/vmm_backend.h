@@ -129,4 +129,31 @@ typedef int (*arch_vmm_leaf_cb_t)(uint64_t va, uint64_t pa,
 int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
                      arch_vmm_leaf_cb_t cb, void *ctx);
 
+/* Detached user-root 4 KiB batch token.
+ *
+ * Amortizes prepare_4k_root() (ownership + runtime gate + busy/published
+ * check + M3 vmm_gate_check) to O(1) across bulk detached-root edits such as
+ * fork(), user_vm_destroy(), munmap(), and mprotect().  Only valid within the
+ * caller's active detached-root edit window; never persists across
+ * aarch64_vm_edit_end() or root publication. */
+struct aarch64_vmm_user_batch {
+    uint64_t *pgdir;
+    bool      write;
+    bool      valid;
+};
+
+int arch_vmm_user_batch_begin(uint64_t *pgdir, bool write,
+                              struct aarch64_vmm_user_batch *out);
+int arch_vmm_user_batch_map_4k(const struct aarch64_vmm_user_batch *b,
+                               uint64_t phys, uint64_t virt,
+                               uint32_t vm_flags);
+int arch_vmm_user_batch_update_4k(const struct aarch64_vmm_user_batch *b,
+                                  uint64_t phys, uint64_t virt,
+                                  uint32_t vm_flags,
+                                  uint64_t *old_phys_out,
+                                  uint32_t *old_vm_out);
+int arch_vmm_user_batch_unmap_4k(const struct aarch64_vmm_user_batch *b,
+                                 uint64_t virt, uint64_t *phys_out,
+                                 uint32_t *old_vm_out);
+
 #endif
