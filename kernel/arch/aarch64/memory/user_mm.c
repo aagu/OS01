@@ -1,13 +1,10 @@
-/* kernel/arch/aarch64/memory/user_mm.c — AArch64 M4 mm-owned user root
- * lifecycle.  See <arch/aarch64/user_mm.h> for the public contract and
- * docs/superpowers/specs/2026-11-11-aarch64-m4-user-mm-design.md for the
- * design (§mm 生命周期和所有权).
+/* kernel/arch/aarch64/memory/user_mm.c — AArch64 mm-owned user root
+ * lifecycle.  See <arch/aarch64/user_mm.h> for the public contract.
  *
- * Ownership is a dynamically allocated record per live mm (no fixed
- * slot cap, unlike the M3 published-root registry).  Registration runs
- * under an IRQ-safe lock that covers lookup/insert/remove only — it is
- * released before any M3 page-table operation or page free, per the
- * lock-discipline rule in the spec.
+ * Ownership and active-CPU publication refcounts live lock-free in the
+ * PMM 4 KiB subpage-pool page_meta word (via vmm_gate.c CAS helpers),
+ * and the per-mm ASID lives directly in mm->arch_asid — zero linked
+ * lists and zero global registration spinlocks.
  */
 
 #include <errno.h>
@@ -16,28 +13,17 @@
 #include <stdbool.h>
 
 #include <arch/mmu.h>                     /* Phy_To_Virt, ARCH_PAGE_OFFSET */
-#include <arch/spinlock.h>                /* IRQ-safe registration lock */
 #include <arch/aarch64/page_table.h>      /* AARCH64_TTBR_BASE_MASK */
 #include <arch/aarch64/user_asid.h>
 #include <arch/aarch64/vmm_backend.h>     /* AARCH64_PT_DESC_{VALID,TABLE} */
-#include <arch/aarch64/vmm_gate.h>        /* is_published, runtime gate */
+#include <arch/aarch64/vmm_gate.h>        /* O(1) root meta + runtime gate */
 #include <arch/aarch64/user_mm.h>
 #include <memory/mm.h>                    /* mm_alloc */
 #include <memory/memory.h>                /* PAGE_4K_SIZE */
 #include <memory/pmm.h>                   /* alloc/free 4k pages */
-#include <memory/slab.h>                  /* kmalloc / kfree */
+#include <memory/slab.h>                  /* kfree */
 #include <sched/task.h>                   /* mm_t layout + init_mm */
 #include <arch/aarch64/user_vm_policy.h>
-
-typedef struct user_mm_record {
-    mm_t *mm;
-    uint64_t root_pa;
-    uint8_t asid;
-    struct user_mm_record *next;
-} user_mm_record_t;
-
-static user_mm_record_t *user_mm_records;
-static spinlock_T user_mm_records_lock = SPINLOCK_INIT;
 
 /* Root PA ⇄ direct-map pointer conversion (spec: pgdir holds the PA,
  * the M3 primitives receive direct-map pointers). */
@@ -52,18 +38,7 @@ bool aarch64_user_mm_owns_root(const uint64_t *root)
 {
     if (!root)
         return false;
-    uint64_t pa = user_mm_ptr_to_pa(root);
-
-    bool owned = false;
-    uint64_t daif = spin_lock_irqsave(&user_mm_records_lock);
-    for (user_mm_record_t *r = user_mm_records; r; r = r->next) {
-        if (r->root_pa == pa) {
-            owned = true;
-            break;
-        }
-    }
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
-    return owned;
+    return aarch64_pt_root_is_owned(user_mm_ptr_to_pa(root));
 }
 
 bool aarch64_user_mm_root_busy(const uint64_t *root)
@@ -158,86 +133,72 @@ int aarch64_user_mm_create(mm_t **out)
     uint64_t *root = (uint64_t *)Phy_To_Virt(root_pa);
     __builtin_memset(root, 0, PAGE_4K_SIZE);
 
-    user_mm_record_t *rec = kmalloc(sizeof(*rec));
-    if (!rec) {
+    if (!aarch64_pt_root_mark_owned(root_pa)) {
         free_4k_page(root_pa);
         kfree(mm);
-        return -ENOMEM;
+        return -EIO;
     }
-    rec->mm = mm;
-    rec->root_pa = root_pa;
-    rec->asid = aarch64_asid_alloc();
-    rec->next = NULL;
-
-    uint64_t daif = spin_lock_irqsave(&user_mm_records_lock);
-    rec->next = user_mm_records;
-    user_mm_records = rec;
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
 
     mm->pgdir = (uint64_t *)(uintptr_t)root_pa;
+    mm->arch_asid = aarch64_asid_alloc();
     *out = mm;
     return 0;
 }
 
 int aarch64_user_mm_destroy(mm_t *mm)
 {
-    if (!mm || mm == &init_mm)
+    if (!mm || mm == &init_mm || !mm->pgdir)
         return -EINVAL;
 
     /* Spec 运行期门控与检查顺序: destroy uses the runtime gate like
-     * create — before walking records or freeing anything, so an
+     * create — before inspecting metadata or freeing anything, so an
      * unready/unfriendly topology never gets past this point. */
     int rc = aarch64_user_mm_runtime_check();
     if (rc)
         return rc;
 
-    /* Ownership lookup: lock held only for the walk. */
-    user_mm_record_t *rec = NULL;
-    uint64_t daif = spin_lock_irqsave(&user_mm_records_lock);
-    for (user_mm_record_t *r = user_mm_records; r; r = r->next) {
-        if (r->mm == mm) {
-            rec = r;
-            break;
-        }
+    uint64_t root_pa = (uint64_t)(uintptr_t)mm->pgdir;
+
+    /* TOCTOU-free CAS-first teardown claim: atomically transitions
+     * (A64_ROOT_OWNED | 0) -> 0 so concurrent destroyers or backend
+     * operations cannot observe the root as owned once teardown starts.
+     * Returns -EINVAL if unowned, -EBUSY if active refs > 0. */
+    rc = aarch64_pt_root_try_begin_destroy(root_pa);
+    if (rc)
+        return rc;
+
+    /* Also reject if installed directly in the local live TTBR0_EL1. */
+    uint64_t ttbr0;
+    __asm__ __volatile__("mrs %0, ttbr0_el1" : "=r"(ttbr0));
+    if ((ttbr0 & AARCH64_TTBR_BASE_MASK) == root_pa) {
+        aarch64_pt_root_abort_destroy(root_pa);
+        return -EBUSY;
     }
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
-    if (!rec)
-        return -EINVAL;
 
-    /* Installed / still published → -EBUSY, everything intact. */
-    uint64_t *root = (uint64_t *)Phy_To_Virt(rec->root_pa);
-    if (aarch64_user_mm_root_busy((const uint64_t *)root))
-        return -EBUSY;
+    uint64_t *root = (uint64_t *)Phy_To_Virt(root_pa);
 
-    /* Read-only scan first: any leaf → -EBUSY with the tree,
-     * registration and mm untouched (a partially-scanned empty subtree
-     * in front of the leaf stays intact). */
-    if (user_mm_scan_no_leaves(root, 0))
+    /* Read-only scan first: any leaf → restore ownership and return
+     * -EBUSY with the tree and mm untouched. */
+    if (user_mm_scan_no_leaves(root, 0)) {
+        aarch64_pt_root_abort_destroy(root_pa);
         return -EBUSY;
+    }
 
     /* A leaf-free root may still carry anonymous-VM metadata (a VMA
      * or a resident record).  The image destroy path releases that
-     * before calling here; refusing keeps the ownership split honest
-     * instead of silently dropping a page record. */
-    if (user_vm_has_metadata(mm))
+     * before calling here; refusing keeps the ownership split honest. */
+    if (user_vm_has_metadata(mm)) {
+        aarch64_pt_root_abort_destroy(root_pa);
         return -EBUSY;
+    }
 
-    /* Scan passed: invalidate translations first (with no locks held),
-     * then unregister, reclaim page tables, and return the ASID tag
-     * last. */
-    uint8_t asid = rec->asid;
+    /* Scan passed: invalidate translations first, clear mm metadata,
+     * reclaim page tables + mm, and return the ASID tag last. */
+    uint8_t asid = (uint8_t)mm->arch_asid;
     aarch64_asid_tlbi(asid);
+    mm->arch_asid = 0;
+    mm->pgdir = NULL;
 
-    daif = spin_lock_irqsave(&user_mm_records_lock);
-    user_mm_record_t **p = &user_mm_records;
-    while (*p && *p != rec)
-        p = &(*p)->next;
-    if (*p)
-        *p = rec->next;
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
-    kfree(rec);
-
-    /* Second pass frees every intermediate table + the root. */
     user_mm_free_tables(root, 0);
 
     kfree(mm);
@@ -250,43 +211,26 @@ uint64_t aarch64_user_ttbr0_value(const struct mm_struct *mm)
     if (!mm || !mm->pgdir)
         return 0;
 
-    uint64_t ttbr0 = 0;
-    uint64_t daif = spin_lock_irqsave(&user_mm_records_lock);
-    for (user_mm_record_t *r = user_mm_records; r; r = r->next) {
-        if (r->mm == mm) {
-            ttbr0 = (r->root_pa & AARCH64_TTBR_BASE_MASK) |
-                    ((uint64_t)r->asid << 48);
-            break;
-        }
-    }
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
-    return ttbr0;
+    uint64_t root_pa = (uint64_t)(uintptr_t)mm->pgdir;
+    if (!aarch64_pt_root_is_owned(root_pa))
+        return 0;
+
+    return (root_pa & AARCH64_TTBR_BASE_MASK) |
+           ((uint64_t)(uint8_t)mm->arch_asid << 48);
 }
 
 int aarch64_user_mm_quiesce(struct mm_struct *mm)
 {
-    if (!mm || mm == &init_mm)
+    if (!mm || mm == &init_mm || !mm->pgdir)
         return -EINVAL;
 
     int rc = aarch64_user_mm_runtime_check();
     if (rc)
         return rc;
 
-    uint64_t root_pa = 0;
-    uint8_t asid = 0;
-    bool found = false;
-    uint64_t daif = spin_lock_irqsave(&user_mm_records_lock);
-    for (user_mm_record_t *r = user_mm_records; r; r = r->next) {
-        if (r->mm == mm) {
-            root_pa = r->root_pa;
-            asid = r->asid;
-            found = true;
-            break;
-        }
-    }
-    spin_unlock_irqrestore(&user_mm_records_lock, daif);
-    if (!found)
+    uint64_t root_pa = (uint64_t)(uintptr_t)mm->pgdir;
+    if (!aarch64_pt_root_is_owned(root_pa))
         return -EINVAL;
 
-    return aarch64_mm_quiesce_root(root_pa, asid);
+    return aarch64_mm_quiesce_root(root_pa, (uint8_t)mm->arch_asid);
 }
