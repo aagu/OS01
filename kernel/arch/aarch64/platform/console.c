@@ -264,8 +264,20 @@ void arch_console_input_attach(struct tty_struct *tty)
         console_irq_restore(irq_flags);
         return;
     }
+    int imsc_rc = -1;
     if (port && port->ops && port->ops->irq_rx_enable)
-        (void)port->ops->irq_rx_enable(port, 0U);
+        imsc_rc = port->ops->irq_rx_enable(port, UART_IRQ_RX_TIMEOUT);
+    if (imsc_rc != 0) {
+        (void)gic_irq_configure_cpu(intid, false, 0x00, 0u);
+        (void)gic_unregister_handler(intid);
+        if (port && port->ops && port->ops->irq_rx_mask)
+            (void)port->ops->irq_rx_mask(port);
+        serial_core_set_poll_needed(port, true);
+        log_warn("aarch64: PL011 console RX IRQ enable failed (intid=%u), using 100 Hz poll fallback\n",
+                 intid);
+        console_irq_restore(irq_flags);
+        return;
+    }
     serial_core_set_poll_needed(port, false);
     log_info("aarch64: PL011 console RX armed intid=%u\n", intid);
     console_irq_restore(irq_flags);

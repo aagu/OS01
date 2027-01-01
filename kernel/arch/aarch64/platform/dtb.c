@@ -356,6 +356,16 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     }
     platform.gicr_region_count = nr_regions;
     platform.pl011_base = acpi->spcr_base;
+    /* Orange Pi 6 Plus (CIX Sky1): firmware exposes \_SB.COM2 PL011 @
+     * 0x040D0000 via DBG2 (no SPCR; DBG2 carries no GSIV), while the DSDT
+     * _CRS publishes Interrupt (Level, ActiveHigh, Exclusive) {0x14A} =
+     * GSIV 330. Supply the verified pairing so console RX arms its GIC
+     * interrupt instead of falling back to the 100 Hz serial poll. */
+    if (acpi->spcr_iface == AARCH64_ACPI_SPCR_IFACE_PL011 &&
+        acpi->spcr_base == UINT64_C(0x040D0000) &&
+        acpi->gicd_base == UINT64_C(0x0E010000)) {
+        platform.pl011_spi = 330u;
+    }
     platform.wdt_refresh_base = acpi->wdt_refresh_base;
     platform.wdt_control_base = acpi->wdt_control_base;
     platform.cntp_ppi = (acpi->cntp_ppi >= 16u && acpi->cntp_ppi < 32u)
@@ -592,6 +602,8 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     kputs("\n");
     kputs("[acpi] uart=0x");
     kputx(platform.pl011_base);
+    kputs(" spi=");
+    kputu(platform.pl011_spi);
     kputs(" gicd=0x");
     kputx(platform.gicd_base);
     kputs(" gicr=0x");

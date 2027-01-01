@@ -1363,6 +1363,39 @@ static void test_acpi_dbg2_fallback_and_spcr_precedence(void)
     free(fx);
 }
 
+static void test_acpi_platform_opi6p_pl011_irq_fallback(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0x00u, 0x01u };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    uint8_t dbg2[92];
+    build_opi6p_dbg2_table(dbg2, UINT64_C(0x040D0000), 0x0003u);
+
+    /* OPI6PLUS: no SPCR, DBG2 identifies \_SB.COM2 PL011 @ 0x040D0000.
+     * The DSDT _CRS publishes Interrupt (Level, ActiveHigh, Exclusive)
+     * {0x14A} = GSIV 330, which the static ACPI handoff does not carry. */
+    wr64(fx->madt + 44u + 8u, UINT64_C(0x0E010000));
+    wr32(fx->xsdt + 4u, 36u + 3u * 8u);
+    wr64(fx->xsdt + 36u, (uint64_t)(uintptr_t)dbg2);
+    wr64(fx->xsdt + 44u, (uint64_t)(uintptr_t)fx->madt);
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)fx->gtdt);
+
+    run_dtb_init_with_packed_acpi(rsdp);
+    assert_eq(UINT64_C(0x040D0000), dtb_pl011_base());
+    assert_eq(330u, dtb_pl011_spi());
+    assert_eq(0u, dtb_pl011_clock());
+
+    /* QEMU virt ACPI SPCR keeps its own SPI (no cross-board pollution). */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    run_dtb_init_with_packed_acpi(rsdp);
+    assert_eq(UINT64_C(0x09000000), dtb_pl011_base());
+    assert_eq(33u, dtb_pl011_spi());
+
+    free(fx);
+}
+
 static void test_acpi_gtdt_sbsa_watchdog_parse(void)
 {
     struct acpi_fixture *fx = calloc(1, sizeof(*fx));
@@ -1651,6 +1684,7 @@ HOST_CASE(aarch64_topology_parse, test_dtb_bcm2835_mbox_parse, NULL, test_dtb_bc
 HOST_CASE(aarch64_topology_parse, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_madt_its_and_iort_pack_and_overflow, NULL, test_acpi_madt_its_and_iort_pack_and_overflow, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_dbg2_fallback_and_spcr_precedence, NULL, test_acpi_dbg2_fallback_and_spcr_precedence, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_platform_opi6p_pl011_irq_fallback, NULL, test_acpi_platform_opi6p_pl011_irq_fallback, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_gtdt_sbsa_watchdog_parse, NULL, test_acpi_gtdt_sbsa_watchdog_parse, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_iort_two_hop_rc_smmuv3_its, NULL, test_acpi_iort_two_hop_rc_smmuv3_its, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_mcfg_same_segment_disjoint_buses, NULL, test_acpi_mcfg_same_segment_disjoint_buses, NULL);
