@@ -551,7 +551,7 @@ static int ensure_child_table(uint64_t *root, uint64_t *parent,
                               uint64_t index, uint64_t va, bool create,
                               bool is_l0, uint64_t **child_out, int *rc_out)
 {
-    uint64_t desc = parent[index];
+    uint64_t desc = __atomic_load_n(&parent[index], __ATOMIC_ACQUIRE);
 
     if ((desc & AARCH64_PT_DESC_VALID) == 0) {
         if (!create) { *rc_out = AARCH64_PT_ENOENT; return -1; }
@@ -561,10 +561,11 @@ static int ensure_child_table(uint64_t *root, uint64_t *parent,
         dsb_ishst();
         /* Intermediate table descriptors must be minimal — only
          * V | TYPE_TABLE | PA. See encode_table_desc. */
-        parent[index] = encode_table_desc(pa);
+        uint64_t table_desc = encode_table_desc(pa);
+        __atomic_store_n(&parent[index], table_desc, __ATOMIC_RELEASE);
         dsb_ishst();
         if (is_active_root(root)) tlb_invalidate_local(va);
-        desc = parent[index];
+        desc = table_desc;
     } else if ((desc & AARCH64_PT_DESC_TABLE) == 0) {
         *rc_out = is_l0 ? AARCH64_PT_EINVAL : AARCH64_PT_ECONFLICT;
         return -1;
@@ -596,6 +597,33 @@ static int ensure_child_table(uint64_t *root, uint64_t *parent,
  * lose a mapping, per spec §5.4).  Both locks are released before
  * returning; the call site still holds pt_lock_for (its scope is
  * wider than the walk). */
+/* Lock-free acquire read of already-published L0->L1 table descriptors. */
+static bool walk_l0_l1_fast(uint64_t *root, uint64_t l0, uint64_t l1,
+                            uint64_t **pmd_out)
+{
+    uint64_t e0 = __atomic_load_n(&root[l0], __ATOMIC_ACQUIRE);
+    if ((e0 & (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE)) !=
+        (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE))
+        return false;
+
+    uint64_t pa0 = 0;
+    if (parent_pa(e0, &pa0) != AARCH64_PT_OK)
+        return false;
+
+    uint64_t *pud = (uint64_t *)(pa0 + ARCH_PAGE_OFFSET);
+    uint64_t e1 = __atomic_load_n(&pud[l1], __ATOMIC_ACQUIRE);
+    if ((e1 & (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE)) !=
+        (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE))
+        return false;
+
+    uint64_t pa1 = 0;
+    if (parent_pa(e1, &pa1) != AARCH64_PT_OK)
+        return false;
+
+    *pmd_out = (uint64_t *)(pa1 + ARCH_PAGE_OFFSET);
+    return true;
+}
+
 static int walk_to_l3(uint64_t *root, uint64_t va, bool create,
                       uint64_t **pte_out, int *result_out)
 {
@@ -607,24 +635,26 @@ static int walk_to_l3(uint64_t *root, uint64_t va, bool create,
     uint64_t *pud = NULL, *pmd = NULL, *pte = NULL;
     int rc;
 
-    /* Take pt_upper_lock around the L0/L1 ensure segment.  Lock order
-     * is preserved because the caller already holds pt_lock_for(root, l2).
-     * pt_upper_lock is released before we touch pmd[l2] / pte[l3] so
-     * the L2 ensure / PTE work runs with only the L2-slot lock held. */
-    spin_lock(&pt_upper_lock);
-    if (ensure_child_table(root, root, l0, va, create, true,
-                           &pud, &rc) != 0) {
+    /* Lock-free acquire fast path when both L0 and L1 table descriptors
+     * are already published (intermediate tables are never reclaimed while
+     * the address space is active). Fall back to pt_upper_lock only when
+     * an upper table is missing or non-table, preserving lock order. */
+    if (!walk_l0_l1_fast(root, l0, l1, &pmd)) {
+        spin_lock(&pt_upper_lock);
+        if (ensure_child_table(root, root, l0, va, create, true,
+                               &pud, &rc) != 0) {
+            spin_unlock(&pt_upper_lock);
+            *result_out = rc;
+            return -1;
+        }
+        if (ensure_child_table(root, pud, l1, va, create, false,
+                               &pmd, &rc) != 0) {
+            spin_unlock(&pt_upper_lock);
+            *result_out = rc;
+            return -1;
+        }
         spin_unlock(&pt_upper_lock);
-        *result_out = rc;
-        return -1;
     }
-    if (ensure_child_table(root, pud, l1, va, create, false,
-                           &pmd, &rc) != 0) {
-        spin_unlock(&pt_upper_lock);
-        *result_out = rc;
-        return -1;
-    }
-    spin_unlock(&pt_upper_lock);
 
     /* L2 ensure + PTE access run under pt_lock_for (held by caller). */
     if (ensure_child_table(root, pmd, l2, va, create, false,
@@ -711,28 +741,25 @@ int walk_to_l2(uint64_t *root, uint64_t va, bool create,
     (void)l2;  /* used by ensure_child_table via the parent pointer */
     (void)create;
 
-    /* Lock order: caller already holds pt_lock_for(root, l2).  We
-     * take only pt_upper_lock around the L0/L1 ensure segment —
-     * matching walk_to_l3's caller-held pt_lock pattern. */
-    spin_lock(&pt_upper_lock);
-
     uint64_t *pud = NULL, *pmd = NULL;
     int rc;
 
-    if (ensure_child_table(root, root, l0, va, create, true,
-                           &pud, &rc) != 0) {
+    if (!walk_l0_l1_fast(root, l0, l1, &pmd)) {
+        spin_lock(&pt_upper_lock);
+        if (ensure_child_table(root, root, l0, va, create, true,
+                               &pud, &rc) != 0) {
+            spin_unlock(&pt_upper_lock);
+            *result_out = rc;
+            return -1;
+        }
+        if (ensure_child_table(root, pud, l1, va, create, false,
+                               &pmd, &rc) != 0) {
+            spin_unlock(&pt_upper_lock);
+            *result_out = rc;
+            return -1;
+        }
         spin_unlock(&pt_upper_lock);
-        *result_out = rc;
-        return -1;
     }
-    if (ensure_child_table(root, pud, l1, va, create, false,
-                           &pmd, &rc) != 0) {
-        spin_unlock(&pt_upper_lock);
-        *result_out = rc;
-        return -1;
-    }
-
-    spin_unlock(&pt_upper_lock);
 
     *pmd_out = pmd;
     *result_out = AARCH64_PT_OK;
