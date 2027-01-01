@@ -95,6 +95,21 @@ void ospkg_ctx_init(ospkg_ctx_t *ctx, const char *root_opt)
     }
 }
 
+bool ospkg_is_offline_root(const ospkg_ctx_t *ctx)
+{
+    if (!ctx || !ctx->root[0]) return false;
+#ifndef OS01_HOST_TEST
+    return true;
+#else
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_join_root(ctx, "/proc/boot_id", p, sizeof(p)) != 0) {
+        return true;
+    }
+    struct stat st;
+    return stat(p, &st) != 0;
+#endif
+}
+
 /* All AArch64 platforms share the canonical aarch64-clang userland channel. */
 const char *ospkg_channel_platform(const ospkg_ctx_t *ctx)
 {
@@ -143,6 +158,17 @@ int ospkg_read_platform(const ospkg_ctx_t *ctx, char *out, size_t out_sz)
     if (ospkg_join_root(ctx, "/proc/platform", p, sizeof(p)) != 0) {
         return -1;
     }
+    struct stat st;
+    if (stat(p, &st) != 0) {
+#ifndef OS01_HOST_TEST
+        if (ctx && ctx->root[0] && stat("/proc/platform", &st) == 0) {
+            snprintf(p, sizeof(p), "/proc/platform");
+        } else
+#endif
+        {
+            return -1;
+        }
+    }
     char *buf = NULL;
     size_t len = 0;
     if (ospkg_read_file_all(p, 128, &buf, &len) != 0) {
@@ -163,6 +189,17 @@ int ospkg_read_boot_id(const ospkg_ctx_t *ctx, char *out, size_t out_sz)
     char p[OSPKG_MAX_PATH];
     if (ospkg_join_root(ctx, "/proc/boot_id", p, sizeof(p)) != 0) {
         return -1;
+    }
+    struct stat st;
+    if (stat(p, &st) != 0) {
+#ifndef OS01_HOST_TEST
+        if (ctx && ctx->root[0] && stat("/proc/boot_id", &st) == 0) {
+            snprintf(p, sizeof(p), "/proc/boot_id");
+        } else
+#endif
+        {
+            return -1;
+        }
     }
     char *buf = NULL;
     size_t len = 0;

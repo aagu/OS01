@@ -31,6 +31,179 @@ static int make_backup_dir(const ospkg_ctx_t *ctx, const char *name,
     return ospkg_pkg_path(ctx, rel, out, out_sz);
 }
 
+static int make_pkg_meta_path(const ospkg_ctx_t *ctx, const char *name,
+                              const char *ext, char *out, size_t out_sz)
+{
+    char rel[OSPKG_MAX_PATH];
+    int n = snprintf(rel, sizeof(rel), "meta/%s.%s", name, ext);
+    if (n < 0 || (size_t)n >= sizeof(rel)) return -1;
+    return ospkg_pkg_path(ctx, rel, out, out_sz);
+}
+
+static int pkg_meta_backup(const ospkg_ctx_t *ctx, const char *name,
+                           const char *btmp_dir)
+{
+    static const char *const exts[2] = { "startup", "applets" };
+    for (int i = 0; i < 2; i++) {
+        char src[OSPKG_MAX_PATH], dst[OSPKG_MAX_PATH];
+        if (make_pkg_meta_path(ctx, name, exts[i], src, sizeof(src)) != 0) return -1;
+        struct stat st;
+        if (lstat(src, &st) != 0) continue;
+        if (!S_ISREG(st.st_mode)) continue;
+        int n = snprintf(dst, sizeof(dst), "%s/meta.%s.prev", btmp_dir, exts[i]);
+        if (n < 0 || (size_t)n >= sizeof(dst)) return -1;
+        if (ospkg_copy_file(src, dst, 0644) != 0) return -1;
+    }
+    return 0;
+}
+
+static int pkg_meta_restore(const ospkg_ctx_t *ctx, const char *name,
+                            const char *prev_dir)
+{
+    static const char *const exts[2] = { "startup", "applets" };
+    char mdir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "meta", mdir, sizeof(mdir)) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        char src[OSPKG_MAX_PATH], dst[OSPKG_MAX_PATH];
+        int n = snprintf(src, sizeof(src), "%s/meta.%s.prev", prev_dir, exts[i]);
+        if (n < 0 || (size_t)n >= sizeof(src)) return -1;
+        if (make_pkg_meta_path(ctx, name, exts[i], dst, sizeof(dst)) != 0) return -1;
+        struct stat st;
+        if (lstat(src, &st) == 0 && S_ISREG(st.st_mode)) {
+            if (ospkg_mkdir_p(mdir, 0755) != 0) return -1;
+            if (ospkg_copy_file(src, dst, 0644) != 0) return -1;
+        } else {
+            (void)unlink(dst);
+        }
+    }
+    return 0;
+}
+
+static void pkg_meta_remove(const ospkg_ctx_t *ctx, const char *name)
+{
+    char p[OSPKG_MAX_PATH];
+    if (make_pkg_meta_path(ctx, name, "startup", p, sizeof(p)) == 0) (void)unlink(p);
+    if (make_pkg_meta_path(ctx, name, "applets", p, sizeof(p)) == 0) (void)unlink(p);
+}
+
+static int pkg_meta_resolve_applet_provider(const char *pkg_name,
+                                            const ospkg_file_list_t *new_files,
+                                            char *out_rel, size_t out_sz)
+{
+    char preferred[OSPKG_MAX_PATH];
+    snprintf(preferred, sizeof(preferred), "/bin/%s", pkg_name);
+    const char *sole_bin = NULL;
+    size_t bin_count = 0;
+    for (size_t i = 0; i < new_files->count; i++) {
+        const ospkg_file_entry_t *e = &new_files->entries[i];
+        if (e->kind != OSPKG_NODE_FILE) continue;
+        if (strncmp(e->path, "/bin/", 5) != 0) continue;
+        if (strchr(e->path + 5, '/') != NULL) continue;
+        if (strcmp(e->path, preferred) == 0) {
+            int n = snprintf(out_rel, out_sz, "%s", e->path + 5);
+            return (n > 0 && (size_t)n < out_sz) ? 0 : -1;
+        }
+        sole_bin = e->path + 5;
+        bin_count++;
+    }
+    if (bin_count == 1 && sole_bin) {
+        int n = snprintf(out_rel, out_sz, "%s", sole_bin);
+        return (n > 0 && (size_t)n < out_sz) ? 0 : -1;
+    }
+    return -1;
+}
+
+static int pkg_meta_write(const ospkg_ctx_t *ctx, const char *name,
+                          const ospkg_pkginfo_t *info,
+                          const ospkg_file_list_t *new_files)
+{
+    char mdir[OSPKG_MAX_PATH], spath[OSPKG_MAX_PATH], apath[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "meta", mdir, sizeof(mdir)) != 0 ||
+        make_pkg_meta_path(ctx, name, "startup", spath, sizeof(spath)) != 0 ||
+        make_pkg_meta_path(ctx, name, "applets", apath, sizeof(apath)) != 0) {
+        return -1;
+    }
+
+    /* startup */
+    if (info && info->startup_raw[0] && strcmp(info->startup_raw, "-") != 0) {
+        if (ospkg_mkdir_p(mdir, 0755) != 0) return -1;
+        size_t slen = strlen(info->startup_raw);
+        char *buf = (char *)malloc(slen + 2);
+        if (!buf) return -1;
+        size_t off = 0;
+        const char *p = info->startup_raw;
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == ',') p++;
+            if (!*p) break;
+            const char *end = strchr(p, ',');
+            size_t tok_len = end ? (size_t)(end - p) : strlen(p);
+            while (tok_len > 0 && (p[tok_len - 1] == ' ' || p[tok_len - 1] == '\t')) {
+                tok_len--;
+            }
+            if (tok_len > 0) {
+                memcpy(buf + off, p, tok_len);
+                off += tok_len;
+                buf[off++] = '\n';
+            }
+            if (!end) break;
+            p = end + 1;
+        }
+        int rc = (off > 0) ? ospkg_write_file_atomic(spath, buf, off, 0644) : 0;
+        if (off == 0) (void)unlink(spath);
+        free(buf);
+        if (rc != 0) return -1;
+    } else {
+        (void)unlink(spath);
+    }
+
+    /* applets */
+    if (info && info->applets_raw[0] && strcmp(info->applets_raw, "-") != 0) {
+        char provider[OSPKG_MAX_SYMLINK_TARGET];
+        if (pkg_meta_resolve_applet_provider(name, new_files, provider, sizeof(provider)) != 0) {
+            fprintf(stderr, "ospkg: package '%s' declares applets but has no unambiguous /bin target\n", name);
+            return -1;
+        }
+        if (ospkg_mkdir_p(mdir, 0755) != 0) return -1;
+        size_t alen = strlen(info->applets_raw);
+        size_t cap = strlen(provider) + 16 + alen + 4;
+        char *buf = (char *)malloc(cap);
+        if (!buf) return -1;
+        int hdr_n = snprintf(buf, cap, "provider=%s\n", provider);
+        if (hdr_n < 0 || (size_t)hdr_n >= cap) {
+            free(buf);
+            return -1;
+        }
+        size_t off = (size_t)hdr_n;
+        size_t app_count = 0;
+        const char *p = info->applets_raw;
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == ',') p++;
+            if (!*p) break;
+            const char *end = strchr(p, ',');
+            size_t tok_len = end ? (size_t)(end - p) : strlen(p);
+            while (tok_len > 0 && (p[tok_len - 1] == ' ' || p[tok_len - 1] == '\t')) {
+                tok_len--;
+            }
+            if (tok_len > 0) {
+                memcpy(buf + off, p, tok_len);
+                off += tok_len;
+                buf[off++] = '\n';
+                app_count++;
+            }
+            if (!end) break;
+            p = end + 1;
+        }
+        int rc = (app_count > 0) ? ospkg_write_file_atomic(apath, buf, off, 0644) : 0;
+        if (app_count == 0) (void)unlink(apath);
+        free(buf);
+        if (rc != 0) return -1;
+    } else {
+        (void)unlink(apath);
+    }
+
+    return 0;
+}
+
 static int make_files_list_path(const ospkg_ctx_t *ctx, const char *name,
                                 char *out, size_t out_sz)
 {
@@ -782,11 +955,12 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
     free(pbuf);
     ospkg_file_list_free(&prev_files);
 
+    (void)pkg_meta_restore(ctx, txn->name, prev_dir);
     if (ospkg_db_save(ctx, &db) != 0) {
         ospkg_db_free(&db);
         return OSPKG_ERR_RECOVER;
     }
-    if (ospkg_restore_system_links(ctx, &db, NULL) != OSPKG_OK) {
+    if (ospkg_sync_system_state(ctx, &db) != OSPKG_OK) {
         ospkg_db_free(&db);
         return OSPKG_ERR_RECOVER;
     }
@@ -817,14 +991,14 @@ static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
                 fprintf(stderr, "ospkg: cannot load installed.db to finish commit\n");
                 return OSPKG_ERR_RECOVER;
             }
-            int lrc = ospkg_restore_system_links(ctx, &db, NULL);
+            int lrc = ospkg_sync_system_state(ctx, &db);
             ospkg_db_free(&db);
             if (lrc != OSPKG_OK) {
-                fprintf(stderr, "ospkg: failed to restore system command links\n");
+                fprintf(stderr, "ospkg: failed to synchronize system state\n");
                 return OSPKG_ERR_RECOVER;
             }
         }
-        if (txn->reboot_required) {
+        if (txn->reboot_required && !ospkg_is_offline_root(ctx)) {
             if (ospkg_reboot_pending_write(ctx) != 0) {
                 fprintf(stderr, "ospkg: failed to record reboot_pending\n");
                 return OSPKG_ERR_RECOVER;
@@ -1119,7 +1293,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     }
 
     /* Reboot-pending guard for kernel/boot */
-    if (is_boot && !ctx->force) {
+    if (is_boot && !ctx->force && !ospkg_is_offline_root(ctx)) {
         char stored_bid[64];
         if (ospkg_reboot_pending_read(ctx, stored_bid, sizeof(stored_bid)) == 0 &&
             strcmp(stored_bid, ctx->boot_id) == 0) {
@@ -1365,7 +1539,8 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
             return OSPKG_ERR_IO;
         }
     }
-    if (ospkg_files_list_save(p_flprev, &prev_files) != 0) {
+    if (ospkg_files_list_save(p_flprev, &prev_files) != 0 ||
+        pkg_meta_backup(ctx, entry->name, btmp_dir) != 0) {
         ospkg_file_list_free(&prev_files);
         ospkg_file_list_free(&new_files);
         (void)do_abort_cleanup(ctx, &txn);
@@ -1750,8 +1925,11 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
     }
 
-    /* Update files/<name>.list and installed.db */
+    /* Update files/<name>.list, meta/<name>.{startup,applets}, and installed.db */
     if (ospkg_files_list_save(prev_fl_path, &new_files) != 0) {
+        goto commit_fail;
+    }
+    if (is_v2_pkg && pkg_meta_write(ctx, entry->name, &info, &new_files) != 0) {
         goto commit_fail;
     }
 
@@ -3057,7 +3235,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
                    op == OSPKG_OP_UPGRADE ? "upgraded" : "installed",
                    e->name, e->version_str);
         }
-        if (rc == OSPKG_OK && batch_reboot_required) {
+        if (rc == OSPKG_OK && batch_reboot_required && !ospkg_is_offline_root(ctx)) {
             printf("ospkg: reboot required to activate updated system packages (run 'reboot')\n");
         }
     }
@@ -3375,7 +3553,8 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
         goto remove_done;
     }
     if (ospkg_files_list_save(p_flprev, &fl) != 0 ||
-        ospkg_write_file_atomic(p_added, "", 0, 0644) != 0) {
+        ospkg_write_file_atomic(p_added, "", 0, 0644) != 0 ||
+        pkg_meta_backup(ctx, name, btmp_dir) != 0) {
         (void)do_abort_cleanup(ctx, &txn);
         rc = OSPKG_ERR_IO;
         goto remove_done;
@@ -3452,6 +3631,7 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
     } else {
         (void)unlink(fl_path);
     }
+    pkg_meta_remove(ctx, name);
     txn.commit_db_changed = 0;
     txn.commit_db_sha256[0] = '\0';
     if (ent) {

@@ -2781,6 +2781,267 @@ static void test_essential_upgrade_rollback_and_fand_unprotect(void)
     ospkg_rm_rf(base);
 }
 
+static void build_v2_dev_pkg_meta(const char *repo_root, const char *name,
+                                  const char *version, int revision,
+                                  const char *arch, const char *platform,
+                                  const char *abi, const char *type,
+                                  const char *deps, int protected_flag,
+                                  int reboot_required,
+                                  const char *startup_val,
+                                  const char *applets_val,
+                                  const char *abs_path,
+                                  const char *content, mode_t mode,
+                                  char out_sha[OSPKG_MAX_SHA256],
+                                  uint64_t *out_size,
+                                  char out_manifest_sha[OSPKG_MAX_SHA256])
+{
+    char obj_dir[OSPKG_MAX_PATH];
+    snprintf(obj_dir, sizeof(obj_dir), "%s/objects/sha256", repo_root);
+    assert(ospkg_mkdir_p(obj_dir, 0755) == 0);
+
+    size_t clen = strlen(content);
+    char fsha[OSPKG_MAX_SHA256];
+    assert(ospkg_sha256_buf(content, clen, fsha) == 0);
+
+    char manifest[512];
+    int mlen = snprintf(manifest, sizeof(manifest),
+                        "file\t%s\t%04o\t%zu\t%s\n",
+                        abs_path, (unsigned)(mode & 07777u), clen, fsha);
+    assert(mlen > 0 && (size_t)mlen < sizeof(manifest));
+    assert(ospkg_sha256_buf(manifest, (size_t)mlen, out_manifest_sha) == 0);
+
+    char pkginfo[2048];
+    int plen = snprintf(
+        pkginfo, sizeof(pkginfo),
+        "pkg_format=2\n"
+        "domain=runtime\n"
+        "name=%s\n"
+        "version=%s\n"
+        "revision=%d\n"
+        "arch=%s\n"
+        "platform=%s\n"
+        "abi=%s\n"
+        "type=%s\n"
+        "reboot_required=%d\n"
+        "deps=%s\n"
+        "conflicts=-\n"
+        "description=bootstrap test %s\n"
+        "manifest_sha256=%s\n"
+        "protected=%d\n"
+        "test_only=0\n"
+        "license=MIT\n"
+        "license_files=-\n"
+        "config_files=-\n"
+        "instance_dirs=-\n"
+        "services=-\n"
+        "startup=%s\n"
+        "applets=%s\n",
+        name, version, revision, arch, platform, abi, type,
+        reboot_required ? 1 : 0, deps, name, out_manifest_sha,
+        protected_flag ? 1 : 0,
+        startup_val ? startup_val : "-",
+        applets_val ? applets_val : "-");
+    assert(plen > 0 && (size_t)plen < sizeof(pkginfo));
+
+    char tar_path[OSPKG_MAX_PATH], zst_path[OSPKG_MAX_PATH];
+    snprintf(tar_path, sizeof(tar_path), "%s/.%s.tar", repo_root, name);
+    snprintf(zst_path, sizeof(zst_path), "%s/.%s.ospkg", repo_root, name);
+
+    FILE *tf = fopen(tar_path, "wb");
+    assert(tf != NULL);
+    write_tar_member_buf(tf, "PKGINFO", pkginfo, (size_t)plen, 0644);
+    write_tar_member_buf(tf, "MANIFEST", manifest, (size_t)mlen, 0644);
+    char rootfs_name[OSPKG_MAX_PATH];
+    snprintf(rootfs_name, sizeof(rootfs_name), "rootfs%s", abs_path);
+    write_tar_member_buf(tf, rootfs_name, content, clen, mode);
+    uint8_t eof_blk[1024];
+    memset(eof_blk, 0, sizeof(eof_blk));
+    assert(fwrite(eof_blk, 1, sizeof(eof_blk), tf) == sizeof(eof_blk));
+    fclose(tf);
+
+    zstd_file(tar_path, zst_path);
+    unlink(tar_path);
+
+    struct stat st;
+    assert(stat(zst_path, &st) == 0);
+    *out_size = (uint64_t)st.st_size;
+    assert(ospkg_sha256_file(zst_path, out_sha) == 0);
+
+    char final_obj[OSPKG_MAX_PATH];
+    snprintf(final_obj, sizeof(final_obj), "%s/%s", obj_dir, out_sha);
+    assert(rename(zst_path, final_obj) == 0);
+}
+
+static void test_ospkg_bootstrap_and_sync_system(void)
+{
+    char base[] = "/tmp/ospkg_bootstrap_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/empty_root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+    assert(ospkg_mkdir_p(root, 0755) == 0);
+
+    /* Verify --repo-conf override works when <root>/etc/ospkg/repo.conf is absent */
+    char ext_conf[OSPKG_MAX_PATH];
+    snprintf(ext_conf, sizeof(ext_conf), "%s/external_repo.conf", base);
+    write_str(ext_conf, "url=https://packages.example.invalid/os01\nchannel=testing\n");
+    {
+        ospkg_ctx_t c;
+        ospkg_ctx_init(&c, root);
+        assert(!c.has_platform);
+        assert(ospkg_is_offline_root(&c));
+        assert(ospkg_repo_conf_exists(&c) == 0);
+        snprintf(c.repo_conf_override, sizeof(c.repo_conf_override), "%s", ext_conf);
+        assert(ospkg_repo_conf_exists(&c) == 1);
+        char url[OSPKG_MAX_URL], ch[16];
+        assert(ospkg_load_repo_conf(&c, url, sizeof(url), ch, sizeof(ch)) == 0);
+        assert(strcmp(url, "https://packages.example.invalid/os01") == 0);
+        assert(strcmp(ch, "testing") == 0);
+    }
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    setenv("OSPKG_ABI", "x86_64-sysv", 1);
+    setenv("OSPKG_TARGET", "x86_64-clang", 1);
+
+    char sha_init[OSPKG_MAX_SHA256], msha_init[OSPKG_MAX_SHA256];
+    char sha_bb[OSPKG_MAX_SHA256], msha_bb[OSPKG_MAX_SHA256];
+    char sha_db[OSPKG_MAX_SHA256], msha_db[OSPKG_MAX_SHA256];
+    char sha_cu[OSPKG_MAX_SHA256], msha_cu[OSPKG_MAX_SHA256];
+    char sha_con[OSPKG_MAX_SHA256], msha_con[OSPKG_MAX_SHA256];
+    uint64_t sz_init = 0, sz_bb = 0, sz_db = 0, sz_cu = 0, sz_con = 0;
+
+    build_v2_dev_pkg_meta(repo, "init", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                          "user", "-", 1, 1, "-", "-", "/bin/init", "init-bin", 0755,
+                          sha_init, &sz_init, msha_init);
+    build_v2_dev_pkg_meta(repo, "busybox", "1.36.1", 1, "x86_64", "any", "x86_64-sysv",
+                          "user", "-", 0, 0, "-", "sh,ls,cat", "/bin/busybox", "bb-bin", 0755,
+                          sha_bb, &sz_bb, msha_bb);
+    build_v2_dev_pkg_meta(repo, "dropbear", "2024.85.0", 1, "x86_64", "any", "x86_64-sysv",
+                          "user", "-", 0, 0,
+                          "dropbear:respawn:/bin/dropbear -F -p 0.0.0.0:22", "-",
+                          "/bin/dropbear", "db-bin", 0755,
+                          sha_db, &sz_db, msha_db);
+    build_v2_dev_pkg_meta(repo, "coreutils", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                          "user", "-", 0, 0, "-", "-", "/bin/ls", "native-ls", 0755,
+                          sha_cu, &sz_cu, msha_cu);
+    build_v2_dev_pkg_meta(repo, "console", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                          "user", "-", 0, 0, "tty1:respawn:/bin/console", "-",
+                          "/bin/console", "con-bin", 0755,
+                          sha_con, &sz_con, msha_con);
+
+    char rows[4096];
+    snprintf(rows, sizeof(rows),
+             "init\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "busybox\t1.36.1\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "dropbear\t2024.85.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "coreutils\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "console\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_init, sha_init, sha_init, msha_init,
+             (unsigned long long)sz_bb, sha_bb, sha_bb, msha_bb,
+             (unsigned long long)sz_db, sha_db, sha_db, msha_db,
+             (unsigned long long)sz_cu, sha_cu, sha_cu, msha_cu,
+             (unsigned long long)sz_con, sha_con, sha_con, msha_con);
+    write_dev_index_v2(repo, "local-boot-1", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    char dev_url[OSPKG_MAX_URL];
+    snprintf(dev_url, sizeof(dev_url), "file://%s", repo);
+
+    /* 1. Empty --root bootstrap with --platform x86_64-uefi */
+    const char *inst1[] = {
+        "--platform", "x86_64-uefi", "--dev-repo", dev_url,
+        "install", "init", "busybox", "dropbear"
+    };
+    assert(run_v2_args(root, inst1, 8) == OSPKG_OK);
+
+    /* Verify offline root did NOT write reboot_pending */
+    char p_rp[OSPKG_MAX_PATH];
+    snprintf(p_rp, sizeof(p_rp), "%s/var/lib/pkg/state/reboot_pending", root);
+    assert(!file_exists(p_rp));
+
+    /* Verify installed.db v2 header filled cleanly */
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        ospkg_db_t db;
+        assert(ospkg_db_load(&ctx, &db) == 0);
+        assert(db.format == 2);
+        assert(strcmp(db.arch, "x86_64") == 0);
+        assert(strcmp(db.platform, "x86_64-uefi") == 0);
+        assert(strcmp(db.abi, "x86_64-sysv") == 0);
+        assert(strcmp(db.target, "x86_64-clang") == 0);
+        ospkg_db_free(&db);
+    }
+
+    /* Verify /etc/inittab has dropbear (with ':' in command) and tty1 fallback */
+    char p_inittab[OSPKG_MAX_PATH];
+    snprintf(p_inittab, sizeof(p_inittab), "%s/etc/inittab", root);
+    char *ibuf = NULL;
+    size_t ilen = 0;
+    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
+    assert(strstr(ibuf, "dropbear:respawn:/bin/dropbear -F -p 0.0.0.0:22\n") != NULL);
+    assert(strstr(ibuf, "tty1:respawn:/bin/busybox ash\n") != NULL);
+    free(ibuf);
+
+    /* Verify busybox applet symlinks */
+    char p_sh[OSPKG_MAX_PATH], p_ls[OSPKG_MAX_PATH], p_cat[OSPKG_MAX_PATH];
+    snprintf(p_sh, sizeof(p_sh), "%s/bin/sh", root);
+    snprintf(p_ls, sizeof(p_ls), "%s/bin/ls", root);
+    snprintf(p_cat, sizeof(p_cat), "%s/bin/cat", root);
+    struct stat st;
+    assert(lstat(p_sh, &st) == 0 && S_ISLNK(st.st_mode));
+    assert(lstat(p_ls, &st) == 0 && S_ISLNK(st.st_mode));
+    assert(lstat(p_cat, &st) == 0 && S_ISLNK(st.st_mode));
+
+    /* Verify ospkg verify passes */
+    const char *ver_args[] = { "verify" };
+    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+
+    /* 2. Native shadowing (/bin/ls) and console startup replacing tty1 fallback */
+    const char *inst2[] = {
+        "--platform", "x86_64-uefi", "--dev-repo", dev_url,
+        "install", "coreutils", "console"
+    };
+    assert(run_v2_args(root, inst2, 7) == OSPKG_OK);
+    assert(lstat(p_ls, &st) == 0 && S_ISREG(st.st_mode));
+    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
+    assert(strstr(ibuf, "tty1:respawn:/bin/console\n") != NULL);
+    assert(strstr(ibuf, "tty1:respawn:/bin/busybox ash\n") == NULL);
+    free(ibuf);
+    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+
+    /* 3. Removing coreutils restores /bin/ls -> busybox; removing dropbear updates inittab */
+    const char *rm_cu[] = { "remove", "coreutils" };
+    const char *rm_db[] = { "remove", "dropbear" };
+    assert(run_v2_args(root, rm_cu, 2) == OSPKG_OK);
+    assert(lstat(p_ls, &st) == 0 && S_ISLNK(st.st_mode));
+    assert(run_v2_args(root, rm_db, 2) == OSPKG_OK);
+    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
+    assert(strstr(ibuf, "dropbear:") == NULL);
+    assert(strstr(ibuf, "tty1:respawn:/bin/console\n") != NULL);
+    free(ibuf);
+    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+
+    /* 4. Legacy /var/lib/pkg/system.list dual-path fallback + ospkg sync-system */
+    char p_sys_new[OSPKG_MAX_PATH], p_sys_leg[OSPKG_MAX_PATH];
+    snprintf(p_sys_new, sizeof(p_sys_new), "%s/var/lib/pkg/files/system.list", root);
+    snprintf(p_sys_leg, sizeof(p_sys_leg), "%s/var/lib/pkg/system.list", root);
+    assert(rename(p_sys_new, p_sys_leg) == 0);
+    assert(!file_exists(p_sys_new));
+    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+
+    const char *sync_args[] = { "sync-system" };
+    assert(run_v2_args(root, sync_args, 1) == OSPKG_OK);
+    assert(file_exists(p_sys_new));
+    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    unsetenv("OSPKG_ABI");
+    unsetenv("OSPKG_TARGET");
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
 HOST_CASE(ospkg, test_codec_stream, NULL, test_codec_stream, NULL)
 HOST_CASE(ospkg, test_semver, NULL, test_semver, NULL)
@@ -2796,5 +3057,6 @@ HOST_CASE(ospkg, test_lock_error_messages, NULL, test_lock_error_messages, NULL)
 HOST_CASE(ospkg, test_dev_repo, NULL, test_dev_repo, NULL)
 HOST_CASE(ospkg, test_ospkg_time_sync, NULL, test_ospkg_time_sync, NULL)
 HOST_CASE(ospkg, test_essential_upgrade_rollback_and_fand_unprotect, NULL, test_essential_upgrade_rollback_and_fand_unprotect, NULL)
+HOST_CASE(ospkg, test_ospkg_bootstrap_and_sync_system, NULL, test_ospkg_bootstrap_and_sync_system, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

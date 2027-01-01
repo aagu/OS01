@@ -884,11 +884,29 @@ int ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,
     return OSPKG_OK;
 }
 
+int ospkg_system_list_resolve_read_path(const ospkg_ctx_t *ctx,
+                                        char *out, size_t out_sz)
+{
+    if (!ctx || !out || out_sz == 0) return -1;
+    struct stat st;
+    if (ospkg_pkg_path(ctx, "files/system.list", out, out_sz) == 0 &&
+        lstat(out, &st) == 0) {
+        return 0;
+    }
+    if (ospkg_pkg_path(ctx, "system.list", out, out_sz) == 0 &&
+        lstat(out, &st) == 0) {
+        return 0;
+    }
+    (void)ospkg_pkg_path(ctx, "files/system.list", out, out_sz);
+    errno = ENOENT;
+    return -1;
+}
+
 int ospkg_system_link_lookup(const ospkg_ctx_t *ctx, const char *abs_path,
                              char *out_target, size_t out_sz)
 {
     char p[OSPKG_MAX_PATH];
-    if (ospkg_pkg_path(ctx, "files/system.list", p, sizeof(p)) != 0) return -1;
+    if (ospkg_system_list_resolve_read_path(ctx, p, sizeof(p)) != 0) return -1;
     ospkg_file_list_t fl;
     if (ospkg_files_list_load(p, &fl) != 0) return -1;
     int rc = -1;
@@ -933,11 +951,7 @@ int ospkg_restore_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
                                const char *skip_owner)
 {
     char p[OSPKG_MAX_PATH];
-    if (ospkg_pkg_path(ctx, "files/system.list", p, sizeof(p)) != 0) {
-        return OSPKG_ERR_IO;
-    }
-    struct stat slst;
-    if (lstat(p, &slst) != 0) {
+    if (ospkg_system_list_resolve_read_path(ctx, p, sizeof(p)) != 0) {
         if (errno == ENOENT) return OSPKG_OK;
         return OSPKG_ERR_IO;
     }
@@ -988,6 +1002,551 @@ int ospkg_restore_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
         }
     }
     ospkg_file_list_free(&sys);
+    return rc;
+}
+
+/* ---- Unified system state sync (/etc/inittab + applet symlinks + files/system.list) ---- */
+
+typedef struct {
+    char id[64];
+    char line[OSPKG_MAX_PATH + 128];
+} sync_inittab_row_t;
+
+typedef struct {
+    char path[OSPKG_MAX_PATH];
+    char target[OSPKG_MAX_SYMLINK_TARGET];
+} sync_symlink_row_t;
+
+typedef struct {
+    char **items;
+    size_t count;
+    size_t cap;
+} sync_str_list_t;
+
+static void sync_str_list_free(sync_str_list_t *sl)
+{
+    if (!sl) return;
+    for (size_t i = 0; i < sl->count; i++) free(sl->items[i]);
+    free(sl->items);
+    sl->items = NULL;
+    sl->count = 0;
+    sl->cap = 0;
+}
+
+static bool sync_str_list_has(const sync_str_list_t *sl, const char *s)
+{
+    for (size_t i = 0; i < sl->count; i++) {
+        if (strcmp(sl->items[i], s) == 0) return true;
+    }
+    return false;
+}
+
+static int sync_str_list_add_unique(sync_str_list_t *sl, const char *s)
+{
+    if (sync_str_list_has(sl, s)) return 0;
+    if (sl->count == sl->cap) {
+        size_t ncap = sl->cap ? sl->cap * 2 : 32;
+        char **ni = (char **)realloc(sl->items, ncap * sizeof(char *));
+        if (!ni) return -1;
+        sl->items = ni;
+        sl->cap = ncap;
+    }
+    size_t len = strlen(s);
+    char *cp = (char *)malloc(len + 1);
+    if (!cp) return -1;
+    memcpy(cp, s, len + 1);
+    sl->items[sl->count++] = cp;
+    return 0;
+}
+
+static int sync_load_managed_applets(const ospkg_ctx_t *ctx, sync_str_list_t *out,
+                                     bool *out_existed)
+{
+    *out_existed = false;
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "meta/.managed_applets", p, sizeof(p)) != 0) return 0;
+    struct stat st;
+    if (lstat(p, &st) != 0) return 0;
+    *out_existed = true;
+    char *buf = NULL;
+    size_t len = 0;
+    if (ospkg_read_file_all(p, OSPKG_INDEX_MAX_BYTES, &buf, &len) != 0) return 0;
+    size_t pos = 0;
+    while (pos < len) {
+        const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
+        size_t l = nl ? (size_t)(nl - (buf + pos)) : (len - pos);
+        while (l > 0 && (buf[pos + l - 1] == '\r' || buf[pos + l - 1] == ' ' ||
+                         buf[pos + l - 1] == '\t')) {
+            l--;
+        }
+        if (l > 0 && l < OSPKG_MAX_PATH) {
+            char line[OSPKG_MAX_PATH];
+            memcpy(line, buf + pos, l);
+            line[l] = '\0';
+            if (ospkg_validate_abs_path(line)) {
+                (void)sync_str_list_add_unique(out, line);
+            }
+        }
+        pos += (nl ? (size_t)(nl - (buf + pos)) + 1 : len - pos);
+    }
+    free(buf);
+    return 0;
+}
+
+static int sync_save_managed_applets(const ospkg_ctx_t *ctx, const sync_str_list_t *sl,
+                                     bool old_existed)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "meta/.managed_applets", p, sizeof(p)) != 0) {
+        return -1;
+    }
+    if (sl->count == 0) {
+        if (old_existed) (void)unlink(p);
+        return 0;
+    }
+    char mdir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "meta", mdir, sizeof(mdir)) != 0 ||
+        ospkg_mkdir_p(mdir, 0755) != 0) {
+        return -1;
+    }
+    size_t total = 0;
+    for (size_t i = 0; i < sl->count; i++) total += strlen(sl->items[i]) + 1;
+    char *buf = (char *)malloc(total + 1);
+    if (!buf) return -1;
+    size_t off = 0;
+    for (size_t i = 0; i < sl->count; i++) {
+        size_t l = strlen(sl->items[i]);
+        memcpy(buf + off, sl->items[i], l);
+        off += l;
+        buf[off++] = '\n';
+    }
+    buf[off] = '\0';
+    int rc = ospkg_write_file_atomic(p, buf, off, 0644);
+    free(buf);
+    return rc;
+}
+
+static bool sync_valid_applet_name(const char *s)
+{
+    if (!s || !s[0]) return false;
+    if (strcmp(s, ".") == 0 || strcmp(s, "..") == 0) return false;
+    for (size_t i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '/' || c <= 0x20 || c == 0x7f || c == '\\') return false;
+    }
+    return true;
+}
+
+static int sync_push_inittab_row(sync_inittab_row_t **rows, size_t *count, size_t *cap,
+                                 const char *id, const char *full_line)
+{
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp((*rows)[i].id, id) == 0) return 0; /* deduplicate by id */
+    }
+    if (*count == *cap) {
+        size_t ncap = *cap ? (*cap * 2) : 16;
+        sync_inittab_row_t *nr = (sync_inittab_row_t *)realloc(*rows, ncap * sizeof(*nr));
+        if (!nr) return -1;
+        *rows = nr;
+        *cap = ncap;
+    }
+    snprintf((*rows)[*count].id, sizeof((*rows)[*count].id), "%s", id);
+    snprintf((*rows)[*count].line, sizeof((*rows)[*count].line), "%s", full_line);
+    (*count)++;
+    return 0;
+}
+
+static int sync_push_symlink_row(sync_symlink_row_t **rows, size_t *count, size_t *cap,
+                                 const char *path, const char *target)
+{
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp((*rows)[i].path, path) == 0) return 0;
+    }
+    if (*count == *cap) {
+        size_t ncap = *cap ? (*cap * 2) : 64;
+        sync_symlink_row_t *nr = (sync_symlink_row_t *)realloc(*rows, ncap * sizeof(*nr));
+        if (!nr) return -1;
+        *rows = nr;
+        *cap = ncap;
+    }
+    snprintf((*rows)[*count].path, sizeof((*rows)[*count].path), "%s", path);
+    snprintf((*rows)[*count].target, sizeof((*rows)[*count].target), "%s", target);
+    (*count)++;
+    return 0;
+}
+
+static bool sync_target_binary_exists(const ospkg_ctx_t *ctx, const char *cmd)
+{
+    if (!cmd) return false;
+    while (*cmd == ' ' || *cmd == '\t') cmd++;
+    if (*cmd != '/') return false;
+    char bin[OSPKG_MAX_PATH];
+    size_t n = 0;
+    while (cmd[n] && cmd[n] != ' ' && cmd[n] != '\t' && n + 1 < sizeof(bin)) {
+        bin[n] = cmd[n];
+        n++;
+    }
+    bin[n] = '\0';
+    char full[OSPKG_MAX_PATH];
+    if (ospkg_join_root(ctx, bin, full, sizeof(full)) != 0) return false;
+    struct stat st;
+    return lstat(full, &st) == 0;
+}
+
+int ospkg_sync_system_state(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
+{
+    if (!ctx || !db) return OSPKG_ERR_IO;
+
+    ospkg_file_list_t old_sys;
+    memset(&old_sys, 0, sizeof(old_sys));
+    bool old_sys_existed = false;
+    bool old_sys_had_inittab = false;
+    char old_sys_path[OSPKG_MAX_PATH];
+    if (ospkg_system_list_resolve_read_path(ctx, old_sys_path, sizeof(old_sys_path)) == 0) {
+        old_sys_existed = true;
+        if (ospkg_files_list_load(old_sys_path, &old_sys) != 0) {
+            return OSPKG_ERR_VERIFY;
+        }
+        if (ospkg_file_list_find_const(&old_sys, "/etc/inittab") != NULL) {
+            old_sys_had_inittab = true;
+        }
+    }
+
+    sync_str_list_t old_managed = {0};
+    sync_str_list_t new_managed = {0};
+    bool old_managed_existed = false;
+    (void)sync_load_managed_applets(ctx, &old_managed, &old_managed_existed);
+
+    sync_inittab_row_t *inittab_rows = NULL;
+    size_t inittab_count = 0, inittab_cap = 0;
+    sync_symlink_row_t *sym_rows = NULL;
+    size_t sym_count = 0, sym_cap = 0;
+
+    int rc = OSPKG_OK;
+
+    /* 1. Scan meta/<pkg>.startup and meta/<pkg>.applets for all installed packages */
+    for (size_t i = 0; i < db->count; i++) {
+        const char *pkg = db->entries[i].name;
+        char rel[OSPKG_MAX_PATH], mp[OSPKG_MAX_PATH];
+
+        /* 1a. meta/<pkg>.startup */
+        snprintf(rel, sizeof(rel), "meta/%s.startup", pkg);
+        if (ospkg_pkg_path(ctx, rel, mp, sizeof(mp)) == 0) {
+            struct stat st;
+            if (lstat(mp, &st) == 0 && S_ISREG(st.st_mode)) {
+                char *buf = NULL;
+                size_t len = 0;
+                if (ospkg_read_file_all(mp, OSPKG_INDEX_MAX_BYTES, &buf, &len) == 0) {
+                    size_t pos = 0;
+                    while (pos < len) {
+                        const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
+                        size_t l = nl ? (size_t)(nl - (buf + pos)) : (len - pos);
+                        while (l > 0 && (buf[pos + l - 1] == '\r' ||
+                                         buf[pos + l - 1] == ' ' ||
+                                         buf[pos + l - 1] == '\t')) {
+                            l--;
+                        }
+                        if (l > 0 && l < OSPKG_MAX_PATH + 120) {
+                            char line[OSPKG_MAX_PATH + 128];
+                            memcpy(line, buf + pos, l);
+                            line[l] = '\0';
+                            /* Split on first two ':' only so command may contain ':' */
+                            char *c1 = strchr(line, ':');
+                            char *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+                            if (c1 && c2 && c1 > line && c2 > c1 + 1 && c2[1] != '\0') {
+                                char id[64];
+                                size_t idl = (size_t)(c1 - line);
+                                if (idl < sizeof(id)) {
+                                    memcpy(id, line, idl);
+                                    id[idl] = '\0';
+                                    if (sync_target_binary_exists(ctx, c2 + 1)) {
+                                        if (sync_push_inittab_row(&inittab_rows, &inittab_count,
+                                                                  &inittab_cap, id, line) != 0) {
+                                            free(buf);
+                                            rc = OSPKG_ERR_IO;
+                                            goto done;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        pos += (nl ? (size_t)(nl - (buf + pos)) + 1 : len - pos);
+                    }
+                    free(buf);
+                }
+            }
+        }
+
+        /* 1b. meta/<pkg>.applets */
+        snprintf(rel, sizeof(rel), "meta/%s.applets", pkg);
+        if (ospkg_pkg_path(ctx, rel, mp, sizeof(mp)) == 0) {
+            struct stat st;
+            if (lstat(mp, &st) == 0 && S_ISREG(st.st_mode)) {
+                char *buf = NULL;
+                size_t len = 0;
+                if (ospkg_read_file_all(mp, OSPKG_INDEX_MAX_BYTES, &buf, &len) == 0) {
+                    char provider[OSPKG_MAX_SYMLINK_TARGET];
+                    provider[0] = '\0';
+                    size_t pos = 0;
+                    while (pos < len) {
+                        const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
+                        size_t l = nl ? (size_t)(nl - (buf + pos)) : (len - pos);
+                        while (l > 0 && (buf[pos + l - 1] == '\r' ||
+                                         buf[pos + l - 1] == ' ' ||
+                                         buf[pos + l - 1] == '\t')) {
+                            l--;
+                        }
+                        if (l > 0 && l < OSPKG_MAX_PATH) {
+                            char line[OSPKG_MAX_PATH];
+                            memcpy(line, buf + pos, l);
+                            line[l] = '\0';
+                            if (strncmp(line, "provider=", 9) == 0) {
+                                const char *pv = line + 9;
+                                if (db_valid_v2_symlink_target(pv)) {
+                                    snprintf(provider, sizeof(provider), "%s", pv);
+                                }
+                            } else if (provider[0] && sync_valid_applet_name(line)) {
+                                char link_path[OSPKG_MAX_PATH];
+                                int n = snprintf(link_path, sizeof(link_path), "/bin/%s", line);
+                                if (n > 0 && (size_t)n < sizeof(link_path)) {
+                                    if (sync_str_list_add_unique(&new_managed, link_path) != 0 ||
+                                        sync_push_symlink_row(&sym_rows, &sym_count, &sym_cap,
+                                                              link_path, provider) != 0) {
+                                        free(buf);
+                                        rc = OSPKG_ERR_IO;
+                                        goto done;
+                                    }
+                                }
+                            }
+                        }
+                        pos += (nl ? (size_t)(nl - (buf + pos)) + 1 : len - pos);
+                    }
+                    free(buf);
+                }
+            }
+        }
+    }
+
+    /* Preserve legacy/manual symlinks from old_sys not managed by meta applets */
+    for (size_t i = 0; i < old_sys.count; i++) {
+        const ospkg_file_entry_t *e = &old_sys.entries[i];
+        if (e->kind != OSPKG_NODE_SYMLINK) continue;
+        if (sync_str_list_has(&old_managed, e->path)) continue;
+        if (sync_push_symlink_row(&sym_rows, &sym_count, &sym_cap,
+                                  e->path, e->target) != 0) {
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+
+    /* Sort inittab rows lexicographically by id */
+    for (size_t i = 1; i < inittab_count; i++) {
+        sync_inittab_row_t cur = inittab_rows[i];
+        size_t j = i;
+        while (j > 0 && strcmp(inittab_rows[j - 1].id, cur.id) > 0) {
+            inittab_rows[j] = inittab_rows[j - 1];
+            j--;
+        }
+        inittab_rows[j] = cur;
+    }
+
+    /* Fallback tty1 entry if init is installed, no tty1 exists, and /bin/busybox exists */
+    bool has_init = (ospkg_db_find_const(db, "init") != NULL);
+    bool has_tty1 = false;
+    for (size_t i = 0; i < inittab_count; i++) {
+        if (strcmp(inittab_rows[i].id, "tty1") == 0) {
+            has_tty1 = true;
+            break;
+        }
+    }
+    if (has_init && !has_tty1 && sync_target_binary_exists(ctx, "/bin/busybox")) {
+        if (sync_push_inittab_row(&inittab_rows, &inittab_count, &inittab_cap,
+                                  "tty1", "tty1:respawn:/bin/busybox ash") != 0) {
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+
+    ospkg_file_list_t new_sys;
+    memset(&new_sys, 0, sizeof(new_sys));
+    new_sys.format = 2;
+    snprintf(new_sys.owner, sizeof(new_sys.owner), "system");
+
+    /* 2. Atomically write <root>/etc/inittab and record it in new_sys.
+     * Preserve pre-existing composed /etc/inittab when no meta startup files exist. */
+    bool preserve_old_inittab = (inittab_count == 0 && old_sys_had_inittab);
+    if (preserve_old_inittab) {
+        const ospkg_file_entry_t *old_ie = ospkg_file_list_find_const(&old_sys, "/etc/inittab");
+        if (old_ie && ospkg_file_list_push_node(&new_sys, old_ie) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+    bool want_inittab = !preserve_old_inittab && (inittab_count > 0 || has_init);
+    if (want_inittab) {
+        const char *hdr =
+            "# OS01 /etc/inittab\n"
+            "# Format: id:action:process\n"
+            "# Actions: sysinit, wait, once, respawn, askfirst\n"
+            "# Managed by ospkg sync-system\n\n";
+        size_t total = strlen(hdr);
+        for (size_t i = 0; i < inittab_count; i++) {
+            total += strlen(inittab_rows[i].line) + 1;
+        }
+        char *ibuf = (char *)malloc(total + 1);
+        if (!ibuf) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+        size_t off = strlen(hdr);
+        memcpy(ibuf, hdr, off);
+        for (size_t i = 0; i < inittab_count; i++) {
+            size_t l = strlen(inittab_rows[i].line);
+            memcpy(ibuf + off, inittab_rows[i].line, l);
+            off += l;
+            ibuf[off++] = '\n';
+        }
+        ibuf[off] = '\0';
+
+        char etc_dir[OSPKG_MAX_PATH], inittab_full[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, "/etc", etc_dir, sizeof(etc_dir)) != 0 ||
+            ospkg_join_root(ctx, "/etc/inittab", inittab_full, sizeof(inittab_full)) != 0 ||
+            ospkg_mkdir_p(etc_dir, 0755) != 0 ||
+            ospkg_write_file_atomic(inittab_full, ibuf, off, 0644) != 0) {
+            free(ibuf);
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+
+        char isha[OSPKG_MAX_SHA256];
+        if (ospkg_sha256_buf(ibuf, off, isha) != 0) {
+            free(ibuf);
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+        free(ibuf);
+
+        ospkg_file_entry_t ie;
+        memset(&ie, 0, sizeof(ie));
+        ie.kind = OSPKG_NODE_FILE;
+        snprintf(ie.partition, sizeof(ie.partition), "root");
+        snprintf(ie.path, sizeof(ie.path), "/etc/inittab");
+        snprintf(ie.owner, sizeof(ie.owner), "system");
+        ie.mode = 0644;
+        snprintf(ie.sha256, sizeof(ie.sha256), "%s", isha);
+        ie.size = (uint64_t)off;
+        snprintf(ie.config_baseline, sizeof(ie.config_baseline), "%s", isha);
+        snprintf(ie.disposition, sizeof(ie.disposition), "config");
+        if (ospkg_file_list_push_node(&new_sys, &ie) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+
+    /* 3. Remove stale managed applet symlinks that are no longer active */
+    for (size_t i = 0; i < old_managed.count; i++) {
+        const char *p = old_managed.items[i];
+        if (sync_str_list_has(&new_managed, p)) continue;
+        if (db_db_owns_path(ctx, db, p, NULL)) continue;
+        char full[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, p, full, sizeof(full)) == 0) {
+            struct stat st;
+            if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) {
+                (void)unlink(full);
+            }
+        }
+    }
+
+    /* 4. Create/update active non-shadowed symlinks and record all system symlinks in new_sys */
+    for (size_t i = 0; i < sym_count; i++) {
+        ospkg_file_entry_t se;
+        memset(&se, 0, sizeof(se));
+        se.kind = OSPKG_NODE_SYMLINK;
+        snprintf(se.partition, sizeof(se.partition), "root");
+        snprintf(se.path, sizeof(se.path), "%s", sym_rows[i].path);
+        snprintf(se.owner, sizeof(se.owner), "system");
+        snprintf(se.target, sizeof(se.target), "%s", sym_rows[i].target);
+        snprintf(se.config_baseline, sizeof(se.config_baseline), "-");
+        snprintf(se.disposition, sizeof(se.disposition), "managed");
+        if (ospkg_file_list_push_node(&new_sys, &se) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+
+        if (db_db_owns_path(ctx, db, sym_rows[i].path, NULL)) {
+            continue;
+        }
+        char full[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, sym_rows[i].path, full, sizeof(full)) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+        struct stat st;
+        if (lstat(full, &st) == 0) {
+            if (S_ISLNK(st.st_mode)) {
+                char cur[OSPKG_MAX_SYMLINK_TARGET];
+                ssize_t rl = readlink(full, cur, sizeof(cur) - 1);
+                if (rl >= 0) {
+                    cur[rl] = '\0';
+                    if (strcmp(cur, sym_rows[i].target) == 0) continue;
+                }
+            } else {
+                ospkg_file_list_free(&new_sys);
+                rc = OSPKG_ERR_VERIFY;
+                goto done;
+            }
+        }
+        char parent[OSPKG_MAX_PATH];
+        snprintf(parent, sizeof(parent), "%s", full);
+        char *sl = strrchr(parent, '/');
+        if (sl && sl != parent) {
+            *sl = '\0';
+            if (ospkg_mkdir_p(parent, 0755) != 0) {
+                ospkg_file_list_free(&new_sys);
+                rc = OSPKG_ERR_IO;
+                goto done;
+            }
+        }
+        if (ospkg_write_symlink_atomic(full, sym_rows[i].target) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+
+    /* 5. Single atomic write of canonical <root>/var/lib/pkg/files/system.list */
+    if (new_sys.count > 0 || old_sys_existed) {
+        char fdir[OSPKG_MAX_PATH], sys_out[OSPKG_MAX_PATH];
+        if (ospkg_pkg_path(ctx, "files", fdir, sizeof(fdir)) != 0 ||
+            ospkg_pkg_path(ctx, "files/system.list", sys_out, sizeof(sys_out)) != 0 ||
+            ospkg_mkdir_p(fdir, 0755) != 0 ||
+            ospkg_files_list_save(sys_out, &new_sys) != 0) {
+            ospkg_file_list_free(&new_sys);
+            rc = OSPKG_ERR_IO;
+            goto done;
+        }
+    }
+    if (sync_save_managed_applets(ctx, &new_managed, old_managed_existed) != 0) {
+        ospkg_file_list_free(&new_sys);
+        rc = OSPKG_ERR_IO;
+        goto done;
+    }
+
+    ospkg_file_list_free(&new_sys);
+
+done:
+    free(inittab_rows);
+    free(sym_rows);
+    sync_str_list_free(&old_managed);
+    sync_str_list_free(&new_managed);
+    ospkg_file_list_free(&old_sys);
     return rc;
 }
 
@@ -1205,9 +1764,8 @@ int ospkg_verify_installed(const ospkg_ctx_t *ctx)
 
     /* Verify system.list records; shadowed system links are exempt. */
     char sysp[OSPKG_MAX_PATH];
-    if (ospkg_pkg_path(ctx, "files/system.list", sysp, sizeof(sysp)) == 0) {
-        struct stat sst;
-        if (lstat(sysp, &sst) == 0) {
+    if (ospkg_system_list_resolve_read_path(ctx, sysp, sizeof(sysp)) == 0) {
+        {
             ospkg_file_list_t sys;
             if (ospkg_files_list_load(sysp, &sys) != 0) {
                 printf("invalid-list\tsystem\n");
