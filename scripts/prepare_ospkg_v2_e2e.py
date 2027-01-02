@@ -369,7 +369,7 @@ def _setup_signed_source(args: argparse.Namespace, out: Path) -> dict:
     root = args.os01_root
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from tools.pkg import native, release, signing, v2  # noqa: E402
+    from tools.pkg import _common, native, release, signing, v2  # noqa: E402
 
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
     lock = _expand_version_lock(args, lock)
