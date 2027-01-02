@@ -114,7 +114,6 @@ bool ospkg_is_offline_root(const ospkg_ctx_t *ctx)
 const char *ospkg_channel_platform(const ospkg_ctx_t *ctx)
 {
     if (!ctx) return "";
-    if (strcmp(ctx->arch, "aarch64") == 0) return "qemu-virt";
     return ctx->platform;
 }
 

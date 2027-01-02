@@ -2249,7 +2249,7 @@ static void test_dev_repo(void)
     assert(run_v2_args(root, upg_app, 4) == OSPKG_ERR_VERIFY);
     assert_file_eq(p_app, "app-build-3-dev");
 
-    /* 5. aarch64 opi6plus platform maps via ospkg_channel_platform() -> qemu-virt */
+    /* 5. aarch64 opi6plus platform selects its own opi6plus channel */
     char root_a64[OSPKG_MAX_PATH];
     snprintf(root_a64, sizeof(root_a64), "%s/root_a64", base);
     snprintf(p_proc, sizeof(p_proc), "%s/proc", root_a64);
@@ -2264,14 +2264,14 @@ static void test_dev_repo(void)
 
     char sha_fand[OSPKG_MAX_SHA256], msha_fand[OSPKG_MAX_SHA256];
     uint64_t sz_fand = 0;
-    build_v2_dev_pkg(repo, "fand", "0.1.0", 1, "aarch64", "qemu-virt", "aarch64-aapcs",
+    build_v2_dev_pkg(repo, "fand", "0.1.0", 1, "aarch64", "opi6plus", "aarch64-aapcs",
                      "user", "-", "/bin/fand", "fand-a64-dev", 0755,
                      sha_fand, &sz_fand, msha_fand);
     snprintf(rows, sizeof(rows),
-             "fand\t0.1.0\t1\truntime\taarch64\tqemu-virt\taarch64-aapcs\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             "fand\t0.1.0\t1\truntime\taarch64\topi6plus\taarch64-aapcs\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
              (unsigned long long)sz_fand, sha_fand, sha_fand, msha_fand);
     write_dev_index_v2(repo, "local-dev-55555555", "aarch64-clang",
-                       "aarch64", "qemu-virt", "aarch64-aapcs", rows);
+                       "aarch64", "opi6plus", "aarch64-aapcs", rows);
 
     const char *inst_fand[] = { "--dev-repo", dev_url, "install", "fand" };
     assert(run_v2_args(root_a64, list_args, 3) == OSPKG_OK);
