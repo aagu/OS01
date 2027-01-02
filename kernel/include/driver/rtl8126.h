@@ -156,6 +156,7 @@ struct rtl8126_core {
     bool full_duplex;
     bool link_up;
     bool irq_enabled;
+    bool rx_unavail_masked;
     bool stopped;
     bool stop_unsafe;
     uint64_t irq_count;
