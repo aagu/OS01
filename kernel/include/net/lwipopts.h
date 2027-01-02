@@ -61,7 +61,11 @@
 // are always visible regardless of NDEBUG.
 // Note: numeric value 0x80 = LWIP_DBG_ON (lwip/debug.h isn't
 // included yet at lwipopts.h parse time, so the macro isn't available).
+#ifdef OS01_LWIP_DHCP_DEBUG
 #define DHCP_DEBUG                      (LWIP_DBG_ON | LWIP_DBG_TRACE | LWIP_DBG_STATE)
+#else
+#define DHCP_DEBUG                      0x00
+#endif
 #define LWIP_NETIF_DEBUG    0x80
 #define LWIP_ETHARP_DEBUG   (0x80 | 0x08 | 0x10)  // ON | TRACE | STATE
 #define LWIP_ARP_DEBUG      0x80

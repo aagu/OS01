@@ -255,8 +255,8 @@ class Guest:
 
     def _send_line(self, line: str) -> None:
         data = line.encode("utf-8")
-        chunk = 8 if self.arch == "aarch64" else 64
-        delay = 0.05 if self.arch == "aarch64" else 0.005
+        chunk = 8 if self.arch == "aarch64" else 16
+        delay = 0.05 if self.arch == "aarch64" else 0.01
         for i in range(0, len(data), chunk):
             self.sess.send(data[i:i + chunk])
             time.sleep(delay)
@@ -310,7 +310,8 @@ class Guest:
             + "' \"$__v2rc\"\n"
         )
         self._send_line(line)
-        end_re = re.compile(re.escape(end_tok) + r"(\d+)\r?\n")
+        begin_re = re.compile(r"(?:^|\n)" + re.escape(begin_tok) + r"\r?\n")
+        end_re = re.compile(r"(?:^|\n)" + re.escape(end_tok) + r"(\d+)\r?\n")
         w = self.sess.wait_for(
             lambda w: FATAL_RE.search(w) or end_re.search(w) is not None
         )
@@ -320,19 +321,14 @@ class Guest:
             )
         if FATAL_RE.search(w):
             raise AssertionError(f"fatal serial output during command {cmd!r}:\n" + w[-1800:])
-        m = end_re.search(w)
-        bpos = w.find(begin_tok)
-        epos = w.find(end_tok)
-        if not m or bpos < 0 or epos < 0 or epos < bpos:
+        em = end_re.search(w)
+        bm = begin_re.search(w, 0, em.start()) if em else None
+        if not em or not bm:
             raise AssertionError(
                 f"missing command markers for {cmd!r}:\n" + w[-1800:]
             )
-        b_line_end = w.find("\n", bpos)
-        if b_line_end < 0:
-            b_line_end = bpos + len(begin_tok)
-        out = w[b_line_end + 1:epos].replace("\r", "")
-        out = out.strip("\n")
-        rc = int(m.group(1))
+        out = w[bm.end():em.start()].replace("\r", "").strip("\n")
+        rc = int(em.group(1))
         return rc, out, w
 
     def shutdown(self) -> None:
