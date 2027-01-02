@@ -14,7 +14,10 @@ with 2 vCPUs and 64 MiB padded AAVMF/QEMU_EFI.fd via ``MachineSession``, and ver
   2. Kernel initializes uACPI 7.0.0 in ``HW_REDUCED_ACPI`` mode without
      synchronous exceptions, lockdep violations, or kernel panics.
   3. ACPI ``_PRT`` PCIe routing and ``_CRS`` resource summaries are logged.
-  4. Optional ``--poweroff`` check sends ``poweroff`` over serial once the
+  4. ``/proc/cpufreq`` is readable at the shell prompt, reports
+     ``Version: 1`` with ``state=unsupported reason=backend_unavailable``
+     (fail-closed on QEMU virt), and ``ls -l`` size >= bytes read.
+  5. Optional ``--poweroff`` check sends ``poweroff`` over serial once the
      shell prompt is ready and asserts clean PSCI SYSTEM_OFF VM exit.
 """
 
@@ -35,6 +38,11 @@ if str(_REPO_ROOT) not in sys.path:
 from qemutests.harness.machine import MachineProfile, MachineSession
 from qemutests.boot_suite import write_suite_report
 from qemutests.harness.result import RunArchive
+from qemutests.procfs_cpufreq import (
+    END_MARKER as CPUFREQ_END_MARKER,
+    SHELL_DUMP_CMD as CPUFREQ_DUMP_CMD,
+    validate_cpufreq_dump,
+)
 
 SUITE = "aarch64-acpi-e2e"
 
@@ -53,7 +61,8 @@ SHELL_READY_MARKERS = (
 FATAL_MARKERS = (
     "Kernel panic",
     "PANIC",
-    "LOCKDEP VIOLATION",
+    "[lockdep] VIOLATION",
+    "[kernel panic] ",
     "Assertion failed",
     "unhandled exception",
     "Synchronous Exception",
@@ -123,6 +132,8 @@ def run_e2e(args: argparse.Namespace) -> int:
 
     started = time.monotonic()
     poweroff_sent = False
+    cpufreq_sent = False
+    cpufreq_done = False
     boot_ok = False
     rc = 1
     status = "FAIL"
@@ -143,11 +154,17 @@ def run_e2e(args: argparse.Namespace) -> int:
                     break
                 if all(m in text for m in REQUIRED_MARKERS):
                     boot_ok = True
-                    if not args.poweroff:
-                        break
-                    if not poweroff_sent and any(m in text for m in SHELL_READY_MARKERS):
-                        session.send(b"poweroff\n")
-                        poweroff_sent = True
+                    if not cpufreq_sent and any(m in text for m in SHELL_READY_MARKERS):
+                        session.send((CPUFREQ_DUMP_CMD + "\n").encode("utf-8"))
+                        cpufreq_sent = True
+                    if CPUFREQ_END_MARKER in text:
+                        cpufreq_done = True
+                    if cpufreq_done:
+                        if not args.poweroff:
+                            break
+                        if not poweroff_sent and any(m in text for m in SHELL_READY_MARKERS):
+                            session.send(b"poweroff\n")
+                            poweroff_sent = True
                 if session.proc is not None and session.proc.poll() is not None:
                     session.returncode = session.proc.returncode
                     break
@@ -164,6 +181,17 @@ def run_e2e(args: argparse.Namespace) -> int:
                 out_path.write_text(text, encoding="utf-8")
 
             errors = check_transcript(text)
+            if not cpufreq_sent:
+                errors.append("shell prompt never appeared for /proc/cpufreq check")
+            elif not cpufreq_done:
+                errors.append("/proc/cpufreq snapshot not captured before timeout")
+            errors.extend(validate_cpufreq_dump(
+                text,
+                expected_state="unsupported",
+                expected_reason="backend_unavailable",
+                expected_source="none",
+                expected_cpc_space="none",
+            ))
             if args.poweroff:
                 if not poweroff_sent:
                     errors.append("shell prompt never appeared for poweroff check")
@@ -180,7 +208,8 @@ def run_e2e(args: argparse.Namespace) -> int:
             else:
                 status = "PASS"
                 rc = 0
-                print("[aarch64-acpi-e2e] PASS: UEFI aml=1, HW_REDUCED_ACPI namespace, _PRT, and _CRS verified")
+                print("[aarch64-acpi-e2e] PASS: UEFI aml=1, HW_REDUCED_ACPI namespace, "
+                      "_PRT/_CRS, and /proc/cpufreq verified")
             return rc
         finally:
             session.stop()

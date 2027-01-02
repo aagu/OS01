@@ -66,6 +66,12 @@
 #include <arch/cpufreq.h>
 #include <memory/pmm.h>
 
+/* Protocol-budget pin shared with user/monitor/collect.h; drift here would
+ * silently change the /proc/cpufreq read cap. */
+_Static_assert(PROCFS_CPUFREQ_HDR_CAP == 192u, "cpufreq header cap");
+_Static_assert(PROCFS_CPUFREQ_LINE_CAP == 256u, "cpufreq line cap");
+_Static_assert(PROCFS_CPUFREQ_CAP == 16576u, "cpufreq total cap");
+
 /* Included explicitly because the test TU does not preinclude it; the
  * production TUs get it via -include on the Makefile rule. */
 #include "../mock/procfs_test_runtime.h"

@@ -35,6 +35,13 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.procfs_cpufreq import (
+    END_MARKER as CPUFREQ_END_MARKER,
+    SHELL_DUMP_CMD as CPUFREQ_DUMP_CMD,
+    fatal_diagnostic_errors,
+    validate_cpufreq_dump,
+)
+
 # ── tuning ────────────────────────────────────────────────────────────
 DEFAULT_TIMEOUT = 240            # per-core-count global session budget (s)
 SPIN_SECS = 70                   # background spin lifetime (covers retries)
@@ -204,6 +211,16 @@ def _marker_gate(text: str, reasons: list[str]) -> None:
         reasons.append("shell did not survive (marker missing)")
 
 
+def _cpufreq_gate(text: str, reasons: list[str]) -> None:
+    reasons.extend(validate_cpufreq_dump(
+        text,
+        expected_state="unsupported",
+        expected_reason="hypervisor",
+        expected_source="x86_aperf",
+        expected_cpc_space="none",
+    ))
+
+
 def evaluate_single_core(text: str) -> list[str]:
     reasons: list[str] = []
     _guest_gate(text, reasons)
@@ -214,6 +231,7 @@ def evaluate_single_core(text: str) -> list[str]:
     elif not any(f.cpus.get(0) is not None for f in frames):
         reasons.append("1-core: CPU0 never reported a valid percentage")
     _marker_gate(text, reasons)
+    _cpufreq_gate(text, reasons)
     return reasons
 
 
@@ -289,7 +307,7 @@ def evaluate_transcript(cpus: int, text: str) -> list[str]:
         return [f"unsupported core count {cpus}"]
     if not text or not text.strip():
         return [f"{cpus}-core: empty transcript"]
-    return ev(text)
+    return fatal_diagnostic_errors(text) + ev(text)
 
 
 # ── QEMU driver ───────────────────────────────────────────────────────
@@ -406,6 +424,10 @@ class MonitorCaseRunner:
                 lambda s, m=mode.split()[0]: (
                     f"[MONITOR TEST] RESULT: mode={m}" in s),
                 f"test_monitor {mode} RESULT")
+        if self.cpus == 1:
+            self._send(CPUFREQ_DUMP_CMD)
+            self._wait(lambda s: CPUFREQ_END_MARKER in s,
+                       "/proc/cpufreq snapshot")
 
     def _run_plain_matrix(self):
         self._send(f"/bin/monitor --samples {SAMPLES_8CORE if self.cpus == 8 else SAMPLES_1CORE}")
