@@ -314,6 +314,112 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Build and bundle aarch64 platform kernel/boot packages (opi6plus, rpi5)
+        if: matrix.target == 'aarch64-clang'
+        run: |
+          set -euo pipefail
+          for plat in opi6plus rpi5; do
+            target="aarch64-$plat"
+            echo "=== Building $target kernel + uefi ==="
+            make -j"$(nproc)" PROFILE=aarch64-clang AARCH64_PLATFORM="$plat" kernel build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI
+            test -f build/aarch64-clang/kernel/kernel.elf
+            test -f build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI
+            bundle="build/$target/release-bundle"
+            rm -rf "$bundle"
+            mkdir -p "$bundle"
+            python3 scripts/mk_pkg_repo.py \
+              --format 2 \
+              --build-dir build/aarch64-clang \
+              --profile aarch64-clang \
+              --arch aarch64 \
+              --platform "$plat" \
+              --abi aarch64-aapcs \
+              --version 0.1.0 \
+              --lock build/aarch64-clang/packages.lock.resolved \
+              --reuse-from build/aarch64-clang/release-repo \
+              --kernel-file build/aarch64-clang/kernel/kernel.elf \
+              --boot-file build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI \
+              --output "$bundle/release-repo"
+            grep -q "^kernel-$plat	" "$bundle/release-repo/INDEX.v2"
+            grep -q "^boot-$plat	" "$bundle/release-repo/INDEX.v2"
+            cp build/aarch64-clang/pkg/sdk/sdk.json "$bundle/sdk.json"
+            TARGET_NAME="$target" PLAT_NAME="$plat" python3 - "$bundle" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          bundle = Path(sys.argv[1])
+          target = os.environ["TARGET_NAME"]
+          plat = os.environ["PLAT_NAME"]
+
+          base_lock = json.loads(Path("build/aarch64-clang/packages.lock.resolved").read_text(encoding="utf-8"))
+          tentry = dict(base_lock["targets"]["aarch64-clang"])
+          pkgs = dict(tentry["packages"])
+          pkgs[f"kernel-{plat}"] = {
+              "version": "0.1.0",
+              "revision": 1,
+              "source": "native",
+              "publish": True,
+          }
+          pkgs[f"boot-{plat}"] = {
+              "version": "0.1.0",
+              "revision": 1,
+              "source": "native",
+              "publish": True,
+          }
+          tentry["platform"] = plat
+          tentry["build_profile"] = "aarch64-clang"
+          tentry["packages"] = pkgs
+          out_lock = {"format": base_lock.get("format", 2), "targets": {target: tentry}}
+          (bundle / "packages.lock.resolved").write_text(
+              json.dumps(out_lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+
+          base_bumps = json.loads(Path("build/aarch64-clang/bumped-revisions.json").read_text(encoding="utf-8"))
+          base_bumps["profile"] = target
+          (bundle / "bumped-revisions.json").write_text(
+              json.dumps(base_bumps, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+
+          cand = json.loads(Path("build/aarch64-clang/release-bundle/candidate-manifest.json").read_text(encoding="utf-8"))
+          cand["profile"] = target
+          cand["platform"] = plat
+          (bundle / "candidate-manifest.json").write_text(
+              json.dumps(cand, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+
+          (bundle / "target.json").write_text(json.dumps({
+              "profile": target,
+              "build_profile": "aarch64-clang",
+              "target": tentry["target"],
+              "arch": tentry["arch"],
+              "platform": plat,
+              "abi": tentry["abi"],
+              "recipes_commit": tentry["recipes_commit"],
+              "sdk_sha256": tentry["sdk_sha256"],
+              "snapshot": tentry.get("snapshot"),
+          }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
+            sha256sum "$bundle/release-repo/INDEX.v2" "$bundle/candidate-manifest.json" > "$bundle/SHA256SUMS"
+          done
+
+      - name: Upload opi6plus release bundle
+        if: matrix.target == 'aarch64-clang'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-aarch64-opi6plus
+          path: build/aarch64-opi6plus/release-bundle
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload rpi5 release bundle
+        if: matrix.target == 'aarch64-clang'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-aarch64-rpi5
+          path: build/aarch64-rpi5/release-bundle
+          if-no-files-found: error
+          retention-days: 14
+
   # ── Publish signed testing snapshot with the testing channel key ──
   publish-testing:
     name: publish signed testing snapshot
@@ -386,6 +492,18 @@ jobs:
           name: release-bundle-aarch64-clang
           path: build/bundles/aarch64-clang
 
+      - name: Download opi6plus release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-aarch64-opi6plus
+          path: build/bundles/aarch64-opi6plus
+
+      - name: Download rpi5 release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-aarch64-rpi5
+          path: build/bundles/aarch64-rpi5
+
 
       - name: Publish testing snapshot to GCS
         id: publish-testing
@@ -442,7 +560,7 @@ jobs:
           import json
           from pathlib import Path
           merged = {"format": 2, "targets": {}}
-          for prof in ("x86_64-clang", "aarch64-clang"):
+          for prof in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5"):
               doc = json.loads(Path(f"build/bundles/{prof}/packages.lock.resolved").read_text(encoding="utf-8"))
               merged["targets"][prof] = doc["targets"][prof]
           Path("build/packages.lock.merged").write_text(
@@ -453,6 +571,8 @@ jobs:
             --lock build/packages.lock.merged \
             --bumps build/bundles/x86_64-clang/bumped-revisions.json \
             --bumps build/bundles/aarch64-clang/bumped-revisions.json \
+            --bumps build/bundles/aarch64-opi6plus/bumped-revisions.json \
+            --bumps build/bundles/aarch64-rpi5/bumped-revisions.json \
             --out build/packages.lock.effective
           python3 tools/pkg/release.py publish \
             --store build/ospkg-store \
@@ -465,10 +585,14 @@ jobs:
             --snapshot "$SNAPSHOT" \
             --target "x86_64-clang=build/bundles/x86_64-clang/release-repo" \
             --target "aarch64-clang=build/bundles/aarch64-clang/release-repo" \
+            --target "aarch64-opi6plus=build/bundles/aarch64-opi6plus/release-repo" \
+            --target "aarch64-rpi5=build/bundles/aarch64-rpi5/release-repo" \
             --candidate-manifest build/bundles/x86_64-clang/candidate-manifest.json \
             --candidate-manifest build/bundles/aarch64-clang/candidate-manifest.json \
+            --candidate-manifest build/bundles/aarch64-opi6plus/candidate-manifest.json \
+            --candidate-manifest build/bundles/aarch64-rpi5/candidate-manifest.json \
             > build/publish-testing-result.json
-          for profile in x86_64-clang aarch64-clang; do
+          for profile in x86_64-clang aarch64-clang aarch64-opi6plus aarch64-rpi5; do
             python3 tools/pkg/release.py verify \
               --store build/ospkg-store \
               --policy config/ospkg/release-policy.json \
@@ -485,7 +609,7 @@ jobs:
             --channel testing \
             > build/push-testing-result.json
           expected_sha="$(python3 -c 'import json; print(json.load(open("build/publish-testing-result.json"))["release_sha256"])')"
-          for profile in x86_64-clang aarch64-clang; do
+          for profile in x86_64-clang aarch64-clang aarch64-opi6plus aarch64-rpi5; do
             python3 tools/pkg/gcs_store.py verify-public \
               --lock config/packages.lock \
               --policy config/ospkg/release-policy.json \
@@ -504,7 +628,7 @@ jobs:
           published = json.loads(snap.read_text(encoding="utf-8"))
           verifies = [
               json.loads(Path(f"build/verify-testing-{p}.json").read_text(encoding="utf-8"))
-              for p in ("x86_64-clang", "aarch64-clang")
+              for p in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5")
           ]
           shas = {v["release_sha256"] for v in verifies}
           if len(shas) != 1:
@@ -529,6 +653,8 @@ jobs:
             build/publish-testing-result.json
             build/verify-testing-x86_64-clang.json
             build/verify-testing-aarch64-clang.json
+            build/verify-testing-aarch64-opi6plus.json
+            build/verify-testing-aarch64-rpi5.json
           if-no-files-found: error
           retention-days: 14
 
@@ -734,7 +860,7 @@ jobs:
           ')"
           export STABLE_SEQUENCE
           echo "resolved stable promotion target: snapshot=$SNAPSHOT sequence=$STABLE_SEQUENCE"
-          for profile in x86_64-clang aarch64-clang; do
+          for profile in x86_64-clang aarch64-clang aarch64-opi6plus aarch64-rpi5; do
             python3 tools/pkg/release.py verify \
               --store build/ospkg-store \
               --policy config/ospkg/release-policy.json \
@@ -746,7 +872,7 @@ jobs:
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          for profile in ("x86_64-clang", "aarch64-clang"):
+          for profile in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5"):
               info = json.loads(Path(f"build/pre-promote-testing-{profile}.json").read_text(encoding="utf-8"))
               if info["snapshot"] != os.environ["SNAPSHOT"]:
                   raise SystemExit(f"testing target {profile} points at {info['snapshot']!r}, not {os.environ['SNAPSHOT']!r}")
@@ -766,7 +892,7 @@ jobs:
             --sequence "$STABLE_SEQUENCE" \
             --snapshot "$SNAPSHOT" \
             > build/promote-stable-result.json
-          for profile in x86_64-clang aarch64-clang; do
+          for profile in x86_64-clang aarch64-clang aarch64-opi6plus aarch64-rpi5; do
             python3 tools/pkg/release.py verify \
               --store build/ospkg-store \
               --policy config/ospkg/release-policy.json \
@@ -783,7 +909,7 @@ jobs:
             --channel stable \
             > build/push-stable-result.json
           expected_sha="$(python3 -c 'import json; print(json.load(open("build/promote-stable-result.json"))["release_sha256"])')"
-          for profile in x86_64-clang aarch64-clang; do
+          for profile in x86_64-clang aarch64-clang aarch64-opi6plus aarch64-rpi5; do
             python3 tools/pkg/gcs_store.py verify-public \
               --lock config/packages.lock \
               --policy config/ospkg/release-policy.json \
@@ -805,15 +931,15 @@ jobs:
               raise SystemExit("stable promotion changed the snapshot release_sha256")
           testing_shas = {
               json.loads(Path(f"build/pre-promote-testing-{p}.json").read_text(encoding="utf-8"))["release_sha256"]
-              for p in ("x86_64-clang", "aarch64-clang")
+              for p in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5")
           }
           stable_shas = {
               json.loads(Path(f"build/verify-stable-{p}.json").read_text(encoding="utf-8"))["release_sha256"]
-              for p in ("x86_64-clang", "aarch64-clang")
+              for p in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5")
           }
           if testing_shas != stable_shas or promoted["release_sha256"] not in stable_shas:
               raise SystemExit("stable snapshot release differs from accepted testing snapshot")
-          for p in ("x86_64-clang", "aarch64-clang"):
+          for p in ("x86_64-clang", "aarch64-clang", "aarch64-opi6plus", "aarch64-rpi5"):
               info = json.loads(Path(f"build/verify-stable-{p}.json").read_text(encoding="utf-8"))
               if info["snapshot"] != os.environ["SNAPSHOT"]:
                   raise SystemExit(f"stable target {p} points at unexpected snapshot")
@@ -834,5 +960,7 @@ jobs:
             build/promote-stable-result.json
             build/verify-stable-x86_64-clang.json
             build/verify-stable-aarch64-clang.json
+            build/verify-stable-aarch64-opi6plus.json
+            build/verify-stable-aarch64-rpi5.json
           if-no-files-found: error
           retention-days: 30

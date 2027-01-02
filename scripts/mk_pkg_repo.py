@@ -456,7 +456,193 @@ def _native_package(
     )
 
 
+def _platform_boot_package(
+    *,
+    name: str,
+    pkg_type: str,
+    dst_path: str,
+    src_path: Path,
+    target: dict[str, str],
+    version: str,
+    revision: int,
+    description: str,
+    compression: str,
+    compressor: Path | None,
+    build_dir: Path,
+) -> tuple[bytes, dict]:
+    if not src_path.is_file():
+        raise MissingOutputError(f"{pkg_type} package {name!r} source file missing: {src_path}")
+    pkg = {
+        "name": name,
+        "version": version,
+        "revision": revision,
+        "domain": "runtime",
+        "arch": target["arch"],
+        "platform": target["platform"],
+        "abi": target["abi"],
+        "type": pkg_type,
+        "reboot_required": True,
+        "deps": [],
+        "conflicts": [],
+        "replaces": [],
+        "description": description,
+        "license": "OS01",
+        "protected": False,
+        "test_only": False,
+        "license_files": [],
+        "config_files": [],
+        "instance_dirs": [],
+        "services": [],
+        "startup": [],
+        "applets": [],
+    }
+    files = [{"path": dst_path, "data": src_path.read_bytes(), "mode": 0o644}]
+    return v2.build_package_archive(
+        pkg, files, [], compression=compression, compressor=compressor,
+        build_dir=build_dir,
+    )
+
+
+def build_platform_boot_repo(args: argparse.Namespace) -> int:
+    if not args.profile or not args.abi or args.output is None:
+        raise MissingOutputError(
+            "--reuse-from requires --profile, --abi and --output"
+        )
+    if args.kernel_file is None and args.boot_file is None:
+        raise MissingOutputError(
+            "--reuse-from requires at least one of --kernel-file or --boot-file"
+        )
+    base_repo = Path(args.reuse_from)
+    base_index = base_repo / "INDEX.v2"
+    base_obj_dir = base_repo / "objects" / "sha256"
+    if not base_index.is_file() or not base_obj_dir.is_dir():
+        raise MissingOutputError(
+            f"--reuse-from base repository is incomplete: {base_repo}"
+        )
+    base_meta, base_records = v2.parse_index_v2(base_index.read_bytes())
+    if base_meta.get("arch") != args.arch or base_meta.get("abi") != args.abi:
+        raise MissingOutputError(
+            f"base repo geometry ({base_meta.get('arch')}/{base_meta.get('abi')}) "
+            f"does not match ({args.arch}/{args.abi})"
+        )
+
+    build_dir = Path(args.build_dir)
+    target = {
+        "profile": args.profile,
+        "arch": args.arch,
+        "platform": args.platform,
+        "abi": args.abi,
+    }
+    snapshot = args.snapshot or base_meta.get("snapshot") or "local-v2"
+    channel = args.channel or base_meta.get("channel") or "local"
+    if not str(snapshot).startswith("local-"):
+        raise MissingOutputError(
+            f"local v2 snapshot must start with 'local-' (got {snapshot!r})"
+        )
+    if channel != "local":
+        raise MissingOutputError("local v2 repository only supports channel=local")
+
+    extra_names: set[str] = set()
+    kname = "kernel-x86_64" if args.arch == "x86_64" else f"kernel-{args.platform}"
+    bname = "boot-x86_64" if args.arch == "x86_64" else f"boot-{args.platform}"
+    if args.kernel_file is not None:
+        extra_names.add(kname)
+    if args.boot_file is not None:
+        extra_names.add(bname)
+
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.parent / (out.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    obj_dir = tmp / "objects" / "sha256"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    records: list[dict] = []
+    try:
+        for record in base_records:
+            if record["name"] in extra_names:
+                continue
+            src_obj = base_obj_dir / record["sha256"]
+            if not src_obj.is_file():
+                raise MissingOutputError(f"missing base repo object: {src_obj}")
+            dst_obj = obj_dir / record["sha256"]
+            if not dst_obj.exists():
+                try:
+                    os.link(src_obj, dst_obj)
+                except OSError:
+                    shutil.copy2(src_obj, dst_obj)
+            records.append(record)
+
+        if args.kernel_file is not None:
+            kern_dst = "/boot/KERNEL.BIN" if args.arch == "x86_64" else "/boot/KERNEL.ELF"
+            archive, record = _platform_boot_package(
+                name=kname,
+                pkg_type="kernel",
+                dst_path=kern_dst,
+                src_path=Path(args.kernel_file),
+                target=target,
+                version=args.version,
+                revision=1,
+                description=f"OS01 kernel for {args.platform}",
+                compression=args.compression,
+                compressor=args.compressor,
+                build_dir=build_dir,
+            )
+            (obj_dir / record["sha256"]).write_bytes(archive)
+            records.append(record)
+
+        if args.boot_file is not None:
+            efi_name = "BOOTX64.EFI" if args.arch == "x86_64" else "BOOTAA64.EFI"
+            archive, record = _platform_boot_package(
+                name=bname,
+                pkg_type="boot",
+                dst_path=f"/boot/EFI/BOOT/{efi_name}",
+                src_path=Path(args.boot_file),
+                target=target,
+                version=args.version,
+                revision=1,
+                description=f"OS01 UEFI bootloader for {args.platform}",
+                compression=args.compression,
+                compressor=args.compressor,
+                build_dir=build_dir,
+            )
+            (obj_dir / record["sha256"]).write_bytes(archive)
+            records.append(record)
+
+        records.sort(key=lambda r: r["name"])
+        meta = {
+            "format": "2",
+            "snapshot": str(snapshot),
+            "channel": channel,
+            "target": args.profile,
+            "arch": args.arch,
+            "platform": args.platform,
+            "abi": args.abi,
+        }
+        index_bytes = v2.write_index_v2(records, meta)
+        (tmp / "INDEX.v2").write_bytes(index_bytes)
+        v2.write_release(tmp, index_bytes=index_bytes, meta=meta)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+    if out.exists():
+        if out.is_dir():
+            shutil.rmtree(out)
+        else:
+            out.unlink()
+    os.replace(tmp, out)
+    print(
+        f"[mk_pkg_repo] wrote {len(records)} v2 package(s) (reused base + "
+        f"{', '.join(sorted(extra_names))}) to {out / 'INDEX.v2'}"
+    )
+    return 0
+
+
 def build_repo_v2(args: argparse.Namespace) -> int:
+    if args.reuse_from is not None:
+        return build_platform_boot_repo(args)
     if not args.profile or not args.abi or (not args.image_set and not args.only_package):
         raise MissingOutputError(
             "format 2 requires --profile, --abi and --set (or --only-package) selection inputs"
@@ -684,6 +870,24 @@ def main() -> int:
         "--only-repack",
         default=None,
         help="Comma-separated package names to incrementally repack against existing --output INDEX.v2",
+    )
+    ap.add_argument(
+        "--reuse-from",
+        default=None,
+        type=Path,
+        help="Reuse all packages from an existing v2 repo directory and add platform kernel/boot packages",
+    )
+    ap.add_argument(
+        "--kernel-file",
+        default=None,
+        type=Path,
+        help="Kernel image to pack as kernel-<platform> with --reuse-from",
+    )
+    ap.add_argument(
+        "--boot-file",
+        default=None,
+        type=Path,
+        help="UEFI bootloader image to pack as boot-<platform> with --reuse-from",
     )
     args = ap.parse_args()
 

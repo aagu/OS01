@@ -239,6 +239,107 @@ class MkPkgRepoIncrementalTests(unittest.TestCase):
         # INDEX.v2 stays strictly 14 columns
         self.assertEqual(len(v2.INDEX_COLUMNS), 14)
 
+    def test_reuse_from_adds_platform_kernel_and_boot_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fx = self._setup_fixture(tmp)
+            # Build a base aarch64/qemu-virt repo
+            base_repo = tmp / "base_repo"
+            proc_base = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "mk_pkg_repo.py"),
+                    "--format", "2",
+                    "--build-dir", str(fx["build_dir"]),
+                    "--artifact-dir", str(fx["art_dir"]),
+                    "--sysroot", str(fx["sysroot"]),
+                    "--source-root", str(fx["src_root"]),
+                    "--recipes-dir", str(fx["recipes_dir"]),
+                    "--external-config", str(fx["ext_cfg"]),
+                    "--set-dir", str(fx["set_dir"]),
+                    "--set", "mini",
+                    "--arch", "aarch64",
+                    "--platform", "qemu-virt",
+                    "--profile", "aarch64-clang",
+                    "--abi", "aarch64-aapcs",
+                    "--compression", "gzip",
+                    "--snapshot", "local-test-snap",
+                    "--channel", "local",
+                    "--output", str(base_repo),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc_base.returncode, 0, proc_base.stderr)
+            _, base_recs = v2.parse_index_v2((base_repo / "INDEX.v2").read_bytes())
+            base_by_name = {r["name"]: r for r in base_recs}
+
+            kern = tmp / "kernel.elf"
+            kern.write_bytes(b"\x7fELF" + b"\x00" * 60 + b"opi6-kernel")
+            efi = tmp / "BOOTAA64.EFI"
+            efi.write_bytes(b"MZ" + b"\x00" * 60 + b"opi6-efi")
+
+            out_repo = tmp / "opi6plus_repo"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "mk_pkg_repo.py"),
+                    "--format", "2",
+                    "--build-dir", str(fx["build_dir"]),
+                    "--arch", "aarch64",
+                    "--platform", "opi6plus",
+                    "--profile", "aarch64-clang",
+                    "--abi", "aarch64-aapcs",
+                    "--version", "0.1.0",
+                    "--compression", "gzip",
+                    "--snapshot", "local-test-snap",
+                    "--channel", "local",
+                    "--reuse-from", str(base_repo),
+                    "--kernel-file", str(kern),
+                    "--boot-file", str(efi),
+                    "--output", str(out_repo),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            meta, recs = v2.parse_index_v2((out_repo / "INDEX.v2").read_bytes())
+            self.assertEqual(meta["target"], "aarch64-clang")
+            self.assertEqual(meta["arch"], "aarch64")
+            self.assertEqual(meta["platform"], "opi6plus")
+            self.assertEqual(meta["abi"], "aarch64-aapcs")
+            by_name = {r["name"]: r for r in recs}
+            self.assertEqual(set(by_name), {"alpha", "beta", "boot-opi6plus", "kernel-opi6plus"})
+            for reused in ("alpha", "beta"):
+                self.assertEqual(by_name[reused]["sha256"], base_by_name[reused]["sha256"])
+            self.assertEqual(by_name["kernel-opi6plus"]["type"], "kernel")
+            self.assertEqual(by_name["kernel-opi6plus"]["platform"], "opi6plus")
+            self.assertEqual(by_name["boot-opi6plus"]["type"], "boot")
+            self.assertEqual(by_name["boot-opi6plus"]["platform"], "opi6plus")
+            # Verify archived PKGINFO and paths inside the kernel/boot packages
+            import tarfile
+
+            def _read_pkginfo_and_paths(obj_path: Path) -> tuple[dict[str, str], set[str]]:
+                with tarfile.open(obj_path, "r:gz") as tf:
+                    info_raw = tf.extractfile("PKGINFO").read()  # type: ignore[union-attr]
+                    names = {m.name for m in tf.getmembers()}
+                return v2.parse_pkginfo_bytes(info_raw), names
+
+            k_info, k_names = _read_pkginfo_and_paths(
+                out_repo / "objects" / "sha256" / by_name["kernel-opi6plus"]["sha256"]
+            )
+            self.assertEqual(k_info["reboot_required"], "1")
+            self.assertEqual(k_info["license"], "OS01")
+            self.assertIn("rootfs/boot/KERNEL.ELF", k_names)
+            b_info, b_names = _read_pkginfo_and_paths(
+                out_repo / "objects" / "sha256" / by_name["boot-opi6plus"]["sha256"]
+            )
+            self.assertEqual(b_info["reboot_required"], "1")
+            self.assertEqual(b_info["license"], "OS01")
+            self.assertIn("rootfs/boot/EFI/BOOT/BOOTAA64.EFI", b_names)
+
 
 if __name__ == "__main__":
     unittest.main()
