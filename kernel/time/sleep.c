@@ -1,4 +1,5 @@
 #include <time/sleep.h>
+#include <arch/irq.h>
 #include <time/clocksource.h>
 #include <time/clockevent.h>
 #include <time/delay.h>

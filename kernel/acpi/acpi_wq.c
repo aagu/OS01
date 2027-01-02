@@ -1,4 +1,5 @@
 #include <acpi/acpi_wq.h>
+#include <arch/irq.h>
 #include <kernel.h>
 #include <arch/spinlock.h>
 #include <sync/wait.h>
