@@ -17,6 +17,8 @@
 #include <driver/serial.h>
 #include <errno.h>
 #include <log/log.h>
+#include <sched/signal.h>
+#include <sched/task.h>
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
 #if AARCH64_EL0_TEST
@@ -43,10 +45,11 @@ void aarch64_user_syscall(pt_regs_t *regs)
     aarch64_user_fork_cow_test_syscall_enter(regs, nr);
 #endif
 
+    uint64_t orig_x0 = regs->x0;
     syscall_ctx_t ctx = {
         .nr = nr,
         .args = {
-            regs->x0, regs->x1, regs->x2,
+            orig_x0, regs->x1, regs->x2,
             regs->x3, regs->x4, regs->x5,
         },
         .arch_frame = regs,
@@ -72,10 +75,23 @@ void aarch64_user_syscall(pt_regs_t *regs)
 
     /* Both success and error keep every other register, SP, NZCV and
      * the hardware-saved return PC; only x0 carries the result. */
-    if (!ctx.suppress_writeback)
+    task_t *cur = arch_current_task();
+    if (!ctx.suppress_writeback) {
         regs->x0 = (uint64_t)ret;
+        if (ret == -EINTR && cur &&
+            syscall_is_restartable(ctx.nr, ctx.args[1], ctx.args[3])) {
+            cur->syscall_restart_pending = true;
+            cur->syscall_restart_arg0 = orig_x0;
+        } else if (cur) {
+            cur->syscall_restart_pending = false;
+        }
+    } else if (cur) {
+        cur->syscall_restart_pending = false;
+    }
 
     context_run_return_work(regs, CONTEXT_RETURN_SIGNAL_ONLY);
+    if (cur)
+        cur->syscall_restart_pending = false;
 }
 
 int64_t arch_syscall_putchar(uint64_t ch)
