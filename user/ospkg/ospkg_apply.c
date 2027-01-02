@@ -2453,7 +2453,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         return OSPKG_ERR_VERIFY;
     }
     if (ospkg_txn_exists(ctx)) {
-        fprintf(stderr, "ospkg: incomplete transaction pending; run 'ospkg recover' first\\n");
+        fprintf(stderr, "ospkg: incomplete transaction pending; run 'ospkg recover' first\n");
         return OSPKG_ERR_RECOVER;
     }
 
@@ -2465,15 +2465,15 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         else has_v1 = true;
     }
     if (has_v2 && has_v1) {
-        fprintf(stderr, "ospkg: refusing mixed v1/v2 packages in one transaction\\n");
+        fprintf(stderr, "ospkg: refusing mixed v1/v2 packages in one transaction\n");
         return OSPKG_ERR_VERIFY;
     }
     if (has_v2 && db && db->format == 1 && db->count > 0) {
-        fprintf(stderr, "ospkg: refusing to mix v2 packages into a v1 database\\n");
+        fprintf(stderr, "ospkg: refusing to mix v2 packages into a v1 database\n");
         return OSPKG_ERR_VERIFY;
     }
     if (has_v1 && db && db->format == 2 && db->count > 0) {
-        fprintf(stderr, "ospkg: refusing to mix legacy packages into a v2 database\\n");
+        fprintf(stderr, "ospkg: refusing to mix legacy packages into a v2 database\n");
         return OSPKG_ERR_VERIFY;
     }
 
@@ -2500,17 +2500,17 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
     for (size_t i = 0; i < plan_count; i++) {
         for (size_t j = i + 1; j < plan_count; j++) {
             if (strcmp(plan[i]->name, plan[j]->name) == 0) {
-                fprintf(stderr, "ospkg: duplicate package in plan: %s\\n", plan[i]->name);
+                fprintf(stderr, "ospkg: duplicate package in plan: %s\n", plan[i]->name);
                 return OSPKG_ERR_VERIFY;
             }
         }
         if (pf_check_identity(plan[i], &infos[i]) != 0) {
-            fprintf(stderr, "ospkg: PKGINFO/INDEX identity mismatch for %s\\n",
+            fprintf(stderr, "ospkg: PKGINFO/INDEX identity mismatch for %s\n",
                     plan[i]->name);
             return OSPKG_ERR_VERIFY;
         }
         if (plan[i]->format == 2 && strcmp(plan[i]->domain, "runtime") != 0) {
-            fprintf(stderr, "ospkg: package %s domain '%s' is not runtime\\n",
+            fprintf(stderr, "ospkg: package %s domain '%s' is not runtime\n",
                     plan[i]->name, plan[i]->domain);
             return OSPKG_ERR_VERIFY;
         }
@@ -2559,7 +2559,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         const ospkg_file_list_t *fl = &file_lists[i];
         if (plan[i]->format == 2) {
             if (fl->format != 2 || strcmp(fl->owner, plan[i]->name) != 0) {
-                fprintf(stderr, "ospkg: invalid v2 file list for %s\\n", plan[i]->name);
+                fprintf(stderr, "ospkg: invalid v2 file list for %s\n", plan[i]->name);
                 return OSPKG_ERR_VERIFY;
             }
         }
@@ -2568,13 +2568,13 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             if (!ospkg_validate_abs_path(e->path) ||
                 (e->partition[0] && strcmp(e->partition, "root") != 0) ||
                 (e->kind != OSPKG_NODE_FILE && e->kind != OSPKG_NODE_SYMLINK)) {
-                fprintf(stderr, "ospkg: invalid file node %s in %s\\n",
+                fprintf(stderr, "ospkg: invalid file node %s in %s\n",
                         e->path, plan[i]->name);
                 return OSPKG_ERR_VERIFY;
             }
             if (strcmp(e->path, "/var/lib/pkg") == 0 ||
                 path_is_child_of(e->path, "/var/lib/pkg")) {
-                fprintf(stderr, "ospkg: package %s writes to manager reserved path %s\\n",
+                fprintf(stderr, "ospkg: package %s writes to manager reserved path %s\n",
                         plan[i]->name, e->path);
                 return OSPKG_ERR_VERIFY;
             }
@@ -2584,14 +2584,14 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                      strcmp(e->disposition, "config") == 0 &&
                      !ospkg_validate_sha256(e->config_baseline)) ||
                     (e->kind == OSPKG_NODE_SYMLINK && !e->target[0])) {
-                    fprintf(stderr, "ospkg: malformed v2 node %s in %s\\n",
+                    fprintf(stderr, "ospkg: malformed v2 node %s in %s\n",
                             e->path, plan[i]->name);
                     return OSPKG_ERR_VERIFY;
                 }
             }
             for (size_t k = j + 1; k < fl->count; k++) {
                 if (strcmp(e->path, fl->entries[k].path) == 0) {
-                    fprintf(stderr, "ospkg: duplicate path %s in package %s\\n",
+                    fprintf(stderr, "ospkg: duplicate path %s in package %s\n",
                             e->path, plan[i]->name);
                     return OSPKG_ERR_VERIFY;
                 }
@@ -2600,12 +2600,12 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
     }
     for (size_t r = 0; r < root_count; r++) {
         if (!root_names || !root_names[r] || !ospkg_validate_name(root_names[r])) {
-            fprintf(stderr, "ospkg: invalid root package name\\n");
+            fprintf(stderr, "ospkg: invalid root package name\n");
             return OSPKG_ERR_VERIFY;
         }
         if (!plan_contains_name(plan, plan_count, root_names[r]) &&
             !ospkg_db_find_const(db, root_names[r])) {
-            fprintf(stderr, "ospkg: root package '%s' is not in the plan\\n",
+            fprintf(stderr, "ospkg: root package '%s' is not in the plan\n",
                     root_names[r]);
             return OSPKG_ERR_VERIFY;
         }
@@ -2657,12 +2657,12 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             const ospkg_dep_t *dep = &e->deps[d];
             int fi = pf_find_pkg(final, final_count, dep->name);
             if (fi < 0) {
-                fprintf(stderr, "ospkg: missing dependency '%s' for '%s'\\n",
+                fprintf(stderr, "ospkg: missing dependency '%s' for '%s'\n",
                         dep->name, e->name);
                 goto preflight_done;
             }
             if (!ospkg_dep_satisfied(final[fi].version_str, dep)) {
-                fprintf(stderr, "ospkg: dependency '%s' version %s does not satisfy '%s' for %s\\n",
+                fprintf(stderr, "ospkg: dependency '%s' version %s does not satisfy '%s' for %s\n",
                         dep->name, final[fi].version_str, dep->min_ver_str, e->name);
                 goto preflight_done;
             }
@@ -2675,7 +2675,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                 if (i == j) continue;
                 if (strcmp(final[j].name, cf->name) != 0) continue;
                 if (ospkg_dep_satisfied(final[j].version_str, cf)) {
-                    fprintf(stderr, "ospkg: conflict: %s conflicts with %s (%s)\\n",
+                    fprintf(stderr, "ospkg: conflict: %s conflicts with %s (%s)\n",
                             final[i].name, final[j].name, final[j].version_str);
                     goto preflight_done;
                 }
@@ -2711,13 +2711,13 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             ospkg_file_list_t fl;
             if (ospkg_files_list_load(lp, &fl) != 0) {
                 closedir(fd);
-                fprintf(stderr, "ospkg: invalid existing file list %s\\n", de->d_name);
+                fprintf(stderr, "ospkg: invalid existing file list %s\n", de->d_name);
                 goto preflight_done;
             }
             if (fl.format == 2 && strcmp(fl.owner, owner) != 0) {
                 ospkg_file_list_free(&fl);
                 closedir(fd);
-                fprintf(stderr, "ospkg: untrusted file list %s (owner mismatch)\\n",
+                fprintf(stderr, "ospkg: untrusted file list %s (owner mismatch)\n",
                         de->d_name);
                 goto preflight_done;
             }
@@ -2725,7 +2725,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                 if (fl.format != 2) {
                     ospkg_file_list_free(&fl);
                     closedir(fd);
-                    fprintf(stderr, "ospkg: untrusted legacy file list %s on v2 disk\\n",
+                    fprintf(stderr, "ospkg: untrusted legacy file list %s on v2 disk\n",
                             de->d_name);
                     goto preflight_done;
                 }
@@ -2739,7 +2739,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                             ospkg_file_list_free(&fl);
                             closedir(fd);
                             fprintf(stderr,
-                                    "ospkg: untrusted residue file list %s (non-config entry %s)\\n",
+                                    "ospkg: untrusted residue file list %s (non-config entry %s)\n",
                                     de->d_name, re->path);
                             goto preflight_done;
                         }
@@ -2783,13 +2783,13 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             const pf_node_t *a = &nodes[i];
             const pf_node_t *b = &nodes[j];
             if (strcmp(a->path, b->path) == 0) {
-                fprintf(stderr, "ospkg: path conflict: %s owned by %s and %s\\n",
+                fprintf(stderr, "ospkg: path conflict: %s owned by %s and %s\n",
                         a->path, a->owner, b->owner);
                 goto preflight_done;
             }
             if (path_is_child_of(a->path, b->path) ||
                 path_is_child_of(b->path, a->path)) {
-                fprintf(stderr, "ospkg: parent path conflict: %s (%s) and %s (%s)\\n",
+                fprintf(stderr, "ospkg: parent path conflict: %s (%s) and %s (%s)\n",
                         a->path, a->owner, b->path, b->owner);
                 goto preflight_done;
             }
@@ -2808,7 +2808,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         for (int hop = 0; hop < 40; hop++) {
             for (size_t v = 0; v < vcount; v++) {
                 if (strcmp(visited[v], cur_path) == 0) {
-                    fprintf(stderr, "ospkg: symlink cycle at %s\\n", cur_path);
+                    fprintf(stderr, "ospkg: symlink cycle at %s\n", cur_path);
                     goto preflight_done;
                 }
             }
@@ -2816,7 +2816,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             char resolved[OSPKG_MAX_PATH];
             if (resolve_symlink_abs(cur_path, cur_target, resolved,
                                     sizeof(resolved)) != 0) {
-                fprintf(stderr, "ospkg: symlink escapes root: %s -> %s\\n",
+                fprintf(stderr, "ospkg: symlink escapes root: %s -> %s\n",
                         nodes[i].path, nodes[i].target);
                 goto preflight_done;
             }
@@ -2844,14 +2844,14 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         if (lstat(lp, &lst) == 0) {
             prev_exists[i] = true;
             if (ospkg_files_list_load(lp, &prev_lists[i]) != 0) {
-                fprintf(stderr, "ospkg: invalid existing file list for %s\\n", e->name);
+                fprintf(stderr, "ospkg: invalid existing file list for %s\n", e->name);
                 rc = OSPKG_ERR_VERIFY;
                 goto preflight_done;
             }
             if (pkg_v2) {
                 if (prev_lists[i].format != 2 ||
                     strcmp(prev_lists[i].owner, e->name) != 0) {
-                    fprintf(stderr, "ospkg: untrusted existing file list for %s\\n",
+                    fprintf(stderr, "ospkg: untrusted existing file list for %s\n",
                             e->name);
                     rc = OSPKG_ERR_VERIFY;
                     goto preflight_done;
@@ -2862,7 +2862,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                         if (re->kind != OSPKG_NODE_FILE ||
                             strcmp(re->disposition, "config") != 0) {
                             fprintf(stderr,
-                                    "ospkg: untrusted residue file list for %s (non-config entry %s)\\n",
+                                    "ospkg: untrusted residue file list for %s (non-config entry %s)\n",
                                     e->name, re->path);
                             rc = OSPKG_ERR_VERIFY;
                             goto preflight_done;
@@ -2875,7 +2875,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             goto preflight_done;
         }
         if (pkg_v2 && ospkg_db_find_const(db, e->name) && !prev_exists[i]) {
-            fprintf(stderr, "ospkg: installed package %s has no file list\\n", e->name);
+            fprintf(stderr, "ospkg: installed package %s has no file list\n", e->name);
             rc = OSPKG_ERR_VERIFY;
             goto preflight_done;
         }
@@ -2903,19 +2903,19 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             struct stat st;
             if (lstat(dst, &st) == 0) {
                 if (S_ISDIR(st.st_mode)) {
-                    fprintf(stderr, "ospkg: target path is a directory: %s\\n", fe->path);
+                    fprintf(stderr, "ospkg: target path is a directory: %s\n", fe->path);
                     goto preflight_done;
                 }
                 if (old_owned) {
                     if (old_fe->kind != fe->kind) {
-                        fprintf(stderr, "ospkg: path type change refused: %s\\n", fe->path);
+                        fprintf(stderr, "ospkg: path type change refused: %s\n", fe->path);
                         goto preflight_done;
                     }
                     if (disk_node_matches(dst, old_fe, &st) != 0) {
                         bool old_cfg = (old_fe->kind == OSPKG_NODE_FILE &&
                                         strcmp(old_fe->disposition, "config") == 0);
                         if (!old_cfg) {
-                            fprintf(stderr, "ospkg: managed file modified locally: %s\\n",
+                            fprintf(stderr, "ospkg: managed file modified locally: %s\n",
                                     fe->path);
                             goto preflight_done;
                         }
@@ -2927,7 +2927,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                         }
                         struct stat hst;
                         if (lstat(hint, &hst) == 0) {
-                            fprintf(stderr, "ospkg: candidate config already exists: %s\\n",
+                            fprintf(stderr, "ospkg: candidate config already exists: %s\n",
                                     hint);
                             goto preflight_done;
                         }
@@ -2950,7 +2950,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                         }
                     }
                     if (!shadow) {
-                        fprintf(stderr, "ospkg: unregistered file already exists: %s\\n",
+                        fprintf(stderr, "ospkg: unregistered file already exists: %s\n",
                                 fe->path);
                         goto preflight_done;
                     }
@@ -2983,13 +2983,13 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                         }
                     }
                     if (!same) {
-                        fprintf(stderr, "ospkg: managed symlink modified locally: %s\\n",
+                        fprintf(stderr, "ospkg: managed symlink modified locally: %s\n",
                                 old->path);
                         goto preflight_done;
                     }
                 } else {
                     if (!S_ISREG(st.st_mode)) {
-                        fprintf(stderr, "ospkg: managed file type modified: %s\\n",
+                        fprintf(stderr, "ospkg: managed file type modified: %s\n",
                                 old->path);
                         goto preflight_done;
                     }
@@ -3001,7 +3001,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                     if (strcmp(sha, old->sha256) != 0) {
                         bool old_cfg = (strcmp(old->disposition, "config") == 0);
                         if (!old_cfg) {
-                            fprintf(stderr, "ospkg: managed file modified locally: %s\\n",
+                            fprintf(stderr, "ospkg: managed file modified locally: %s\n",
                                     old->path);
                             goto preflight_done;
                         }
@@ -3038,7 +3038,7 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
 #ifdef OSPKG_TEST_LOCAL_REPO
     if (ctx->local_repo_mode) {
         if (entry->format != 2) {
-            fprintf(stderr, "ospkg: local repo accepts v2 packages only\\n");
+            fprintf(stderr, "ospkg: local repo accepts v2 packages only\n");
             return OSPKG_ERR_VERIFY;
         }
         char p[OSPKG_MAX_PATH];
@@ -3048,7 +3048,7 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
         }
         struct stat st;
         if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) {
-            fprintf(stderr, "ospkg: local repo object missing for %s\\n", entry->name);
+            fprintf(stderr, "ospkg: local repo object missing for %s\n", entry->name);
             return OSPKG_ERR_IO;
         }
         if (snprintf(out_path, out_sz, "%s", p) >= (int)out_sz) return OSPKG_ERR_IO;
@@ -3066,7 +3066,7 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
     bool cached = (stat(pkg_path, &st) == 0 && S_ISREG(st.st_mode));
     if (dry_run) {
         if (!cached) {
-            fprintf(stderr, "ospkg: dry-run requires cached archive %s; download disabled\\n",
+            fprintf(stderr, "ospkg: dry-run requires cached archive %s; download disabled\n",
                     pkg_path);
             return OSPKG_ERR_IO;
         }
@@ -3110,7 +3110,7 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
     int rc = ospkg_fetch_url(url, pkg_path, entry->size);
     if (rc != OSPKG_OK) {
         ospkg_progress_clear();
-        fprintf(stderr, "ospkg: download failed for %s (%s)\\n", entry->name, url);
+        fprintf(stderr, "ospkg: download failed for %s (%s)\n", entry->name, url);
         return rc;
     }
     if (snprintf(out_path, out_sz, "%s", pkg_path) >= (int)out_sz) {
@@ -3127,7 +3127,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
     if (plan_count == 0) return OSPKG_OK;
     if (!plan || !db) return OSPKG_ERR_VERIFY;
     if (ctx->dry_run && ospkg_txn_exists(ctx)) {
-        fprintf(stderr, "ospkg: incomplete transaction pending; dry-run will not recover\\n");
+        fprintf(stderr, "ospkg: incomplete transaction pending; dry-run will not recover\n");
         return OSPKG_ERR_RECOVER;
     }
 
@@ -3140,7 +3140,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
         return OSPKG_ERR_IO;
     }
     if (ospkg_topo_sort(plan, plan_count, order) != 0) {
-        fprintf(stderr, "ospkg: dependency cycle detected\\n");
+        fprintf(stderr, "ospkg: dependency cycle detected\n");
         free(order); free(paths); free(infos); free(fls);
         return OSPKG_ERR_VERIFY;
     }

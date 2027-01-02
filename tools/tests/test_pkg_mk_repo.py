@@ -179,5 +179,16 @@ class MkPkgRepoIncrementalTests(unittest.TestCase):
             self.assertEqual(sorted(r["name"] for r in recs), ["alpha", "beta"])
 
 
+
+    def test_ospkg_c_sources_have_no_escaped_literal_newlines(self) -> None:
+        ospkg_dir = ROOT / "user" / "ospkg"
+        bad: list[str] = []
+        for src in sorted(ospkg_dir.glob("*.c")):
+            for lineno, line in enumerate(src.read_text(encoding="utf-8").splitlines(), 1):
+                if ("printf(" in line or "fprintf(" in line) and r'\\n' in line:
+                    bad.append(f"{src.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        self.assertEqual(bad, [], f"escaped literal \\\\n found in printf/fprintf: {bad}")
+
+
 if __name__ == "__main__":
     unittest.main()
