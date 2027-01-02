@@ -4,4 +4,4 @@
 # Service startup entries are provided as drop-in files under /etc/inittab.d/.
 # The fallback tty1 line below is used only by minimal non-composed selftest images.
 
-tty1:respawn:/bin/console
+tty1:respawn:/bin/busybox ash
