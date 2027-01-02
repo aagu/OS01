@@ -1682,8 +1682,3 @@ const struct pci_driver virtio_gpu_pci_driver = {
 };
 
 PCI_DRIVER_DECLARE(virtio_gpu_pci_driver);
-
-int virtio_gpu_pci_driver_init(void)
-{
-    return pci_register_driver(&virtio_gpu_pci_driver);
-}

@@ -24,10 +24,9 @@
  * arch_atomic_cas, prints one fixed-width `[aarch64-sync] FATAL …` line
  * (`far=n/a` when FAR is invalid), and parks the CPU in `wfi`.
  *
- * `arch_install_exception_vectors()` stays no-op: VBAR_EL1 is installed
- * by kernel/arch/aarch64/boot/main.c (msr vbar_el1, ...) immediately
- * after pl011_init, which is why this file does not touch the system
- * register.
+ * VBAR_EL1 is installed by kernel/arch/aarch64/boot/main.c (msr
+ * vbar_el1, ...) immediately after pl011_init; this file does not touch
+ * the system register.
  */
 
 #include <stdint.h>
@@ -188,11 +187,6 @@ void aarch64_tlb_sgi_handler(uint32_t intid, uint64_t param,
                                           __ATOMIC_RELEASE);
     event_trace_emit(EVENT_TLB_IPI, (uint32_t)(ack_gen + 1u), 0);
     (void)ack_gen; /* unused when event tracing is compiled out */
-}
-
-void arch_install_exception_vectors(void)
-{
-    /* no-op; VBAR set in main.c via entry.S's exception_vectors */
 }
 
 /* ──────────────────────────────────────────────────────────────

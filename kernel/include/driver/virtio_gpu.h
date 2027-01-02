@@ -183,6 +183,4 @@ _Static_assert(sizeof(struct virtio_gpu_resource_flush) == 48, "flush size");
 _Static_assert(sizeof(struct virtio_gpu_cursor_pos) == 16, "cursor_pos size");
 _Static_assert(sizeof(struct virtio_gpu_update_cursor) == 56, "update_cursor size");
 
-int virtio_gpu_pci_driver_init(void);
-
 #endif /* OS01_DRIVER_VIRTIO_GPU_H */

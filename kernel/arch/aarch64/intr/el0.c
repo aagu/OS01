@@ -169,16 +169,6 @@ void aarch64_el0_timer_return(pt_regs_t *regs)
         active_timer(regs, active_arg);
 }
 
-/* Called only by the lower-AArch64 synchronous vector. */
-bool aarch64_el0_sync(pt_regs_t *regs, uint64_t esr, uint64_t far)
-{
-    if (!active_handler || (regs->spsr_el1 & 0xf) != 0) {
-        vmm_gate_violation("unexpected EL0 sync");
-        return false;
-    }
-    return active_handler(regs, esr, far, active_arg);
-}
-
 /* ── Legacy probe accessors for the lower-EL sync route ───────────
  * The route asks whether the legacy probe owns the frame before it
  * looks at the real user-task branch.  The probe's continuation (the
