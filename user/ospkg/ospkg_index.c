@@ -912,8 +912,18 @@ int ospkg_parse_index_v2_signed_buf(const char *buf, size_t len,
     if (!ctx->has_platform || !ctx->platform[0] || !ctx->arch[0] || !ctx->target[0]) {
         return -1;
     }
-    return parse_index_v2_impl(buf, len, ctx->arch, ospkg_channel_platform(ctx), ctx->abi,
-                               ctx->target, "snapshot", snapshot, true, out);
+    const char *chan_plat = ospkg_channel_platform(ctx);
+    char alt_target[OSPKG_MAX_TARGET];
+    const char *eff_target = ctx->target;
+    if (strcmp(ctx->arch, "aarch64") == 0 && strcmp(chan_plat, "qemu-virt") != 0 &&
+        strcmp(ctx->target, "aarch64-clang") == 0) {
+        int tn = snprintf(alt_target, sizeof(alt_target), "%s-%s", ctx->arch, chan_plat);
+        if (tn > 0 && (size_t)tn < sizeof(alt_target)) {
+            eff_target = alt_target;
+        }
+    }
+    return parse_index_v2_impl(buf, len, ctx->arch, chan_plat, ctx->abi,
+                               eff_target, "snapshot", snapshot, true, out);
 }
 
 #ifdef OSPKG_TEST_LOCAL_REPO
