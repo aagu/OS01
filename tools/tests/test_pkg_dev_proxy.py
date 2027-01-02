@@ -264,5 +264,95 @@ class DevProxyTests(unittest.TestCase):
             self.assertEqual(rc, 0)
 
 
+    def test_bootstrap_ospkg_endpoints(self) -> None:
+        def _fake_elf64_le(e_machine: int, payload: bytes = b"OSPKG-TEST") -> bytes:
+            hdr = bytearray(64)
+            hdr[0:4] = b"\x7fELF"
+            hdr[4] = 2  # ELFCLASS64
+            hdr[5] = 1  # ELFDATA2LSB
+            hdr[18:20] = e_machine.to_bytes(2, "little")
+            return bytes(hdr) + payload
+
+        with _MockUpstreamStore() as upstream, tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            overlay_dir = td_path / "overlay"
+            cache_dir = td_path / "cache"
+            overlay_dir.mkdir()
+            cache_dir.mkdir()
+
+            # 1. Missing bootstrap binary -> 404
+            state_missing = dev_proxy.OverlayProxyState(
+                profile="aarch64-clang",
+                overlay_dir=overlay_dir,
+                upstream_url=upstream.url,
+                verify_upstream=False,
+                cache_dir=cache_dir,
+                bootstrap_binary=td_path / "missing.elf",
+                quiet=True,
+            )
+            srv = dev_proxy.make_http_server(state_missing, "127.0.0.1", 0)
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                self.assertEqual(_http_get(f"{url}/bootstrap/ospkg")[0], 404)
+                self.assertEqual(_http_get(f"{url}/bootstrap/ospkg.sha256")[0], 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            # 2. Valid aarch64 ELF -> 200 with matching sha256
+            good_elf = td_path / "ospkg-aarch64.elf"
+            good_bytes = _fake_elf64_le(183, b"aarch64-ospkg-payload")
+            good_elf.write_bytes(good_bytes)
+            state_good = dev_proxy.OverlayProxyState(
+                profile="aarch64-clang",
+                overlay_dir=overlay_dir,
+                upstream_url=upstream.url,
+                verify_upstream=False,
+                cache_dir=cache_dir,
+                bootstrap_binary=good_elf,
+                quiet=True,
+            )
+            srv = dev_proxy.make_http_server(state_good, "127.0.0.1", 0)
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                st_bin, body_bin = _http_get(f"{url}/bootstrap/ospkg")
+                self.assertEqual(st_bin, 200)
+                self.assertEqual(body_bin, good_bytes)
+                st_sha, body_sha = _http_get(f"{url}/bootstrap/ospkg.sha256")
+                self.assertEqual(st_sha, 200)
+                expected_sha = v2.sha256_bytes(good_bytes)
+                self.assertEqual(body_sha.decode("utf-8"), f"{expected_sha}  ospkg\n")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            # 3. Wrong e_machine (x86_64=62 on aarch64 proxy) -> 502
+            bad_elf = td_path / "ospkg-x86_64.elf"
+            bad_elf.write_bytes(_fake_elf64_le(62, b"wrong-arch"))
+            state_bad = dev_proxy.OverlayProxyState(
+                profile="aarch64-clang",
+                overlay_dir=overlay_dir,
+                upstream_url=upstream.url,
+                verify_upstream=False,
+                cache_dir=cache_dir,
+                bootstrap_binary=bad_elf,
+                quiet=True,
+            )
+            srv = dev_proxy.make_http_server(state_bad, "127.0.0.1", 0)
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                self.assertEqual(_http_get(f"{url}/bootstrap/ospkg")[0], 502)
+                self.assertEqual(_http_get(f"{url}/bootstrap/ospkg.sha256")[0], 502)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

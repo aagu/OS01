@@ -34,6 +34,7 @@ from tools.pkg import signing, v2  # noqa: E402
 from tools.pkg._common import resolve_store_url as _common_resolve_store_url  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+ELF_MACHINE_BY_ARCH: dict[str, int] = {"x86_64": 62, "aarch64": 183}
 
 PROFILE_GEOMETRY: dict[str, dict[str, str]] = {
     "x86_64-clang": {
@@ -164,6 +165,7 @@ class OverlayProxyState:
         upstream_ttl: int = 300,
         compressor: Path | None = None,
         build_dir: Path | None = None,
+        bootstrap_binary: Path | None = None,
         quiet: bool = False,
     ) -> None:
         if profile not in PROFILE_GEOMETRY:
@@ -183,6 +185,7 @@ class OverlayProxyState:
         self.upstream_ttl = max(1, upstream_ttl)
         self.compressor = compressor
         self.build_dir = build_dir
+        self.bootstrap_binary = bootstrap_binary
         self.quiet = quiet
 
         self._lock = threading.Lock()
@@ -370,6 +373,38 @@ class OverlayProxyState:
 
         return ("GCS PROXY", cache_path)
 
+    def resolve_bootstrap_binary(self) -> tuple[Path, str] | None:
+        """Resolve and validate the host-built ospkg ELF binary for self-bootstrap."""
+        candidate = self.bootstrap_binary
+        if candidate is None and self.build_dir is not None:
+            candidate = self.build_dir / "user" / "ospkg" / "ospkg.elf"
+        if candidate is None or not candidate.is_file():
+            return None
+        try:
+            with candidate.open("rb") as fp:
+                hdr = fp.read(20)
+                if len(hdr) < 20 or hdr[:4] != b"\x7fELF" or hdr[4] != 2 or hdr[5] != 1:
+                    raise DevProxyError(
+                        f"bootstrap binary {candidate} is not a 64-bit little-endian ELF"
+                    )
+                e_machine = int.from_bytes(hdr[18:20], "little")
+                expected_machine = ELF_MACHINE_BY_ARCH.get(self.arch)
+                if expected_machine is not None and e_machine != expected_machine:
+                    raise DevProxyError(
+                        f"bootstrap binary {candidate} e_machine={e_machine} "
+                        f"does not match {self.arch} (expected {expected_machine})"
+                    )
+                h = hashlib.sha256()
+                h.update(hdr)
+                while True:
+                    chunk = fp.read(65536)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+        except OSError as exc:
+            raise DevProxyError(f"failed to read bootstrap binary {candidate}: {exc}") from exc
+        return (candidate, h.hexdigest())
+
     def healthz_payload(self) -> dict[str, Any]:
         with self._lock:
             overlays = self._scan_overlays_locked()
@@ -459,6 +494,26 @@ def make_http_server(
                     self._send_file(file_path, "application/octet-stream")
                     return
 
+                if path == "/bootstrap/ospkg":
+                    resolved_bin = state.resolve_bootstrap_binary()
+                    if resolved_bin is None:
+                        self._send_bytes(404, "text/plain; charset=utf-8", b"bootstrap binary not found\n")
+                        return
+                    bin_path, _digest = resolved_bin
+                    state._log(f"[BOOTSTRAP] /bootstrap/ospkg ({bin_path})")
+                    self._send_file(bin_path, "application/octet-stream")
+                    return
+
+                if path == "/bootstrap/ospkg.sha256":
+                    resolved_bin = state.resolve_bootstrap_binary()
+                    if resolved_bin is None:
+                        self._send_bytes(404, "text/plain; charset=utf-8", b"bootstrap binary not found\n")
+                        return
+                    _bin_path, digest = resolved_bin
+                    body = f"{digest}  ospkg\n".encode("utf-8")
+                    self._send_bytes(200, "text/plain; charset=utf-8", body)
+                    return
+
                 self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
             except (DevProxyError, signing.SigningError, v2.FormatError) as exc:
                 state._log(f"[ERROR] {path}: {exc}")
@@ -484,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--upstream-ttl", type=int, default=300)
     parser.add_argument("--compressor", type=Path, default=None)
+    parser.add_argument("--bootstrap-binary", type=Path, default=None)
     args = parser.parse_args(argv)
 
     build_dir = ROOT / "build" / args.profile
@@ -506,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
             upstream_ttl=args.upstream_ttl,
             compressor=args.compressor,
             build_dir=build_dir,
+            bootstrap_binary=args.bootstrap_binary,
         )
         server = make_http_server(state, args.host, args.port)
     except (DevProxyError, OSError, ValueError) as exc:
