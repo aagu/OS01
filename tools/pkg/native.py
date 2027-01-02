@@ -204,18 +204,20 @@ def _recipe_string_entries(recipe: dict[str, Any], key: str, arch: str) -> list[
 
 
 def recipe_files_for_arch(recipe: dict[str, Any], arch: str) -> list[dict[str, Any]]:
+    label = recipe.get("name") or recipe.get("package") or "<unknown>"
     out: list[dict[str, Any]] = []
     for spec in recipe.get("files", []):
-        filtered = _entry_applies(spec, arch, f"{recipe['name']}.files")
+        filtered = _entry_applies(spec, arch, f"{label}.files")
         if filtered is not None:
             out.append(filtered)
     return out
 
 
 def recipe_links_for_arch(recipe: dict[str, Any], arch: str) -> list[dict[str, Any]]:
+    label = recipe.get("name") or recipe.get("package") or "<unknown>"
     out: list[dict[str, Any]] = []
     for spec in recipe.get("links", []):
-        filtered = _entry_applies(spec, arch, f"{recipe['name']}.links")
+        filtered = _entry_applies(spec, arch, f"{label}.links")
         if filtered is not None:
             out.append(filtered)
     return out
