@@ -1226,7 +1226,7 @@ def _assert_guest_current(
 ) -> None:
     expected_sha = hashlib.sha256(expected_bytes).hexdigest()
     cmd = (
-        f"i=0; while ! /bin/wget -T 5 -q -O {dest} {url}; do "
+        f"i=0; while ! /bin/curl --connect-timeout 5 -fsSL -o {dest} {url}; do "
         "i=$((i+1)); [ $i -ge 20 ] && break; sleep 1; done; "
         f"/bin/busybox sha256sum {dest}"
     )
@@ -1616,7 +1616,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
             )
             obj_url = f"{base_url}/{info['sqlite3']['filename']}"
             rc, out, _ = g.run_cmd(
-                f"/bin/wget -T 15 -q -O {cache_path} {obj_url} && "
+                f"/bin/curl --connect-timeout 15 -fsSL -o {cache_path} {obj_url} && "
                 f"/bin/busybox sha256sum {cache_path}"
             )
             if rc != 0 or info["sqlite3"]["sha256"] not in out:
