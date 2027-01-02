@@ -97,6 +97,8 @@ void kpanic(const char *msg, ...)
 uint64_t boot2_clocksource_freq;
 uint64_t clocksource_freq_hz(void) { return boot2_clocksource_freq; }
 __attribute__((weak)) uint64_t arch_clocksource_read_ns(void) { return 0; }
+/* Weak cpufreq hook default (kernel/driver/cpufreq.c is not linked here). */
+__attribute__((weak)) void arch_cpufreq_tick(uint32_t cpu) { (void)cpu; }
 __attribute__((weak)) int task_send_signal(int pid, int sig)
 {
     (void)pid; (void)sig;

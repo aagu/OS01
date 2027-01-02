@@ -1,7 +1,12 @@
 #include "itimer_protocol_sync.h"
 #include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+/* Weak cpufreq hook default (kernel/driver/cpufreq.c is not linked here;
+ * tick.c / lapic_timer.c call it from the per-CPU tick path). */
+__attribute__((weak)) void arch_cpufreq_tick(uint32_t cpu) { (void)cpu; }
 
 struct itimer_sync_thread {
     pthread_t tid;
