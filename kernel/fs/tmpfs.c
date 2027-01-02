@@ -64,6 +64,10 @@ typedef struct tmpfs_node {
     struct tmpfs_node **children;
     int                 child_count;
     int                 child_cap;
+
+    // Symlink: stored target, NUL-terminated (capped at VFS_NAME_MAX-1
+    // chars so path-walk splicing can always re-terminate its buffer).
+    char               target[VFS_NAME_MAX];
 } tmpfs_node_t;
 
 // ── Per-mount context (ARCH-6) ──────────────────────────────
@@ -569,6 +573,109 @@ static int tmpfs_vfs_mkdir(struct vfs_node *dir, const char *name,
     return 0;
 }
 
+// ── VFS symlink (create) ────────────────────────────────────────
+// Creates a symlink named `name` in `dir` pointing at `target`.  The
+// target is stored verbatim (absolute or relative) — path resolution
+// splicing stays in VFS.  Same node lifecycle as create/mkdir: the
+// internal node is published in the parent's children array (refcount
+// 2: one for the dirent, one for the new vfs_node wrapper).
+static int tmpfs_vfs_symlink(struct vfs_node *dir, const char *name,
+                             const char *target)
+{
+    if (!dir || !name || !target || target[0] == '\0') return -EINVAL;
+    tmpfs_node_t *new_node = calloc(1, sizeof(tmpfs_node_t));
+    struct vfs_node *vn = calloc(1, sizeof(struct vfs_node));
+    char *vn_name = strdup(name);
+    if (!new_node || !vn || !vn_name) {
+        if (new_node) kfree(new_node);
+        if (vn) free(vn);
+        if (vn_name) free(vn_name);
+        return -ENOMEM;
+    }
+
+    tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
+    tmpfs_lock_ctx(ctx);
+    tmpfs_node_t *d = tmpfs_get_node(dir);
+    bool dup = d && tmpfs_find_child(d, name) >= 0;
+    if (!d || d->type != VFS_DIR || d->nlink == 0 ||
+        (dir->node_flags & VFS_NODE_ORPHANED) || dup) {
+        tmpfs_unlock_ctx(ctx);
+        kfree(new_node);
+        free(vn);
+        free(vn_name);
+        return dup ? -EEXIST : -EIO;
+    }
+
+    strcpy(new_node->name, name);
+    new_node->type     = VFS_SYMLINK;
+    new_node->refcount = 2; // 1 for d->children[], 1 for vn
+    new_node->mode     = S_IFLNK | 0777;
+    new_node->nlink    = 1;
+    new_node->parent   = d;
+    strncpy(new_node->target, target, sizeof(new_node->target) - 1);
+    new_node->target[sizeof(new_node->target) - 1] = '\0';
+    new_node->size     = strlen(new_node->target);
+
+    // Expand children array: kmalloc+memcpy+kfree (NEVER realloc)
+    if (d->child_count >= d->child_cap) {
+        int new_cap = d->child_cap > 0 ? d->child_cap * 2 : TMPFS_CHILDREN_INIT_CAP;
+        tmpfs_node_t **new_arr = kmalloc(new_cap * sizeof(tmpfs_node_t *));
+        if (!new_arr) {
+            tmpfs_unlock_ctx(ctx);
+            kfree(new_node);
+            kfree(vn);
+            kfree(vn_name);
+            return -ENOMEM;
+        }
+        if (d->children && d->child_count > 0)
+            memcpy(new_arr, d->children, d->child_count * sizeof(tmpfs_node_t *));
+        memset(new_arr + d->child_count, 0,
+               (new_cap - d->child_count) * sizeof(tmpfs_node_t *));
+        if (d->children)
+            kfree(d->children);
+        d->children  = new_arr;
+        d->child_cap = new_cap;
+    }
+    d->children[d->child_count++] = new_node;
+
+    vn->name    = vn_name;
+    vn->type    = VFS_SYMLINK;
+    vn->size    = new_node->size;
+    vn->mode    = new_node->mode;
+    vn->nlink   = new_node->nlink;
+    vn->fs_data = new_node;
+    vn->i_ops   = &tmpfs_iops;
+    vn->f_ops   = &tmpfs_fops;
+    vn->ino     = (uint64_t)(uintptr_t)new_node;
+    vn->mount   = dir->mount;
+    vn->parent  = vfs_node_get(dir);
+    vn->refcount = 1;
+
+    vfs_active_node_register(vn);
+    tmpfs_unlock_ctx(ctx);
+    return 0;
+}
+
+// ── VFS readlink ────────────────────────────────────────────────
+// Copies the stored target (without NUL) into buf, POSIX readlink
+// style: returns the number of bytes placed in buf, or a negative errno.
+static int tmpfs_iop_readlink(struct vfs_node *node, char *buf, size_t size)
+{
+    if (!node || !buf || size == 0) return -EINVAL;
+    tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
+    tmpfs_lock_ctx(ctx);
+    tmpfs_node_t *tn = tmpfs_get_node(node);
+    if (!tn || tn->type != VFS_SYMLINK) {
+        tmpfs_unlock_ctx(ctx);
+        return -EINVAL;
+    }
+    size_t tlen = strlen(tn->target);
+    if (tlen > size) tlen = size;
+    memcpy(buf, tn->target, tlen);
+    tmpfs_unlock_ctx(ctx);
+    return (int)tlen;
+}
+
 static int tmpfs_vfs_unlink(struct vfs_node *dir, const char *name)
 {
     if (!dir || !name) return -1;
@@ -857,6 +964,8 @@ static const vfs_inode_ops_t tmpfs_iops = {
     .rmdir      = tmpfs_vfs_rmdir,
     .rename     = tmpfs_vfs_rename,
     .truncate   = tmpfs_vfs_truncate,
+    .symlink    = tmpfs_vfs_symlink,
+    .readlink   = tmpfs_iop_readlink,
 };
 
 static const vfs_file_ops_t tmpfs_fops = {

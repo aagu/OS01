@@ -16147,6 +16147,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying cpufreq pure decoder helpers"
       }
+    },
+    {
+      "id": "fs.tmpfs.symlink",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "tmpfs_symlink_readlink_ops",
+      "trigger": "host runner invokes test_tmpfs_symlink.elf",
+      "assertions": [
+        "test_tmpfs_symlink passes create+readlink roundtrip, S_IFLNK lstat shape, absolute/relative target resolution, dangling-link -ENOENT follow, POSIX errors (-EEXIST/-ENOTDIR/-EINVAL), unlink/rename/rmdir semantics, and readdir VFS_SYMLINK type"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_tmpfs_symlink"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_tmpfs_symlink.c",
+        "selector": "test_tmpfs_symlink",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering tmpfs symlink/readlink VFS ops (previously returned -EOPNOTSUPP on /tmp)",
+        "distinct_risk": "Covers tmpfs link-namespace semantics without a disk image; ext2 symlink paths stay covered by their own suites"
+      }
     }
   ]
 }
