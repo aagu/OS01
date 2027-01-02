@@ -322,8 +322,15 @@ class Guest:
         if FATAL_RE.search(w):
             raise AssertionError(f"fatal serial output during command {cmd!r}:\n" + w[-1800:])
         em = end_re.search(w)
-        bm = begin_re.search(w, 0, em.start()) if em else None
-        if not em or not bm:
+        # A silent command makes the guest print the begin marker line
+        # immediately followed by the end marker line; the two anchored
+        # regexes then share the separating newline (begin consumes it as
+        # its tail, end matches it as its line-start anchor), so begin must
+        # be searched on the whole window with only its position checked
+        # against the end match -- an endpos-limited search would cut the
+        # begin match short and never find it.
+        bm = begin_re.search(w) if em else None
+        if not em or not bm or bm.start() >= em.start():
             raise AssertionError(
                 f"missing command markers for {cmd!r}:\n" + w[-1800:]
             )
