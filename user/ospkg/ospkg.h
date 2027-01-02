@@ -151,6 +151,9 @@ typedef struct {
     char         services_raw[OSPKG_MAX_LIST_RAW];
     char         startup_raw[OSPKG_MAX_LIST_RAW];
     char         applets_raw[OSPKG_MAX_LIST_RAW];
+    char         replaces_raw[OSPKG_INDEX_MAX_LINE];
+    char         replaces[OSPKG_MAX_DEPS][OSPKG_MAX_NAME];
+    size_t       replace_count;
 } ospkg_pkginfo_t;
 
 typedef struct {
@@ -216,6 +219,7 @@ typedef enum {
     OSPKG_OP_REMOVE,
     OSPKG_OP_ROLLBACK,
     OSPKG_OP_PURGE,
+    OSPKG_OP_RETIRE,
 } ospkg_op_t;
 
 typedef enum {
@@ -432,6 +436,10 @@ int  ospkg_files_list_load(const char *path, ospkg_file_list_t *out);
 int  ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl);
 int  ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
                                 const ospkg_file_list_t *new_files);
+int  ospkg_check_file_conflicts_ex(const ospkg_ctx_t *ctx, const char *self_name,
+                                   const ospkg_file_list_t *new_files,
+                                   const char *const *exempt_owners,
+                                   size_t exempt_count);
 int  ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,
                                 const ospkg_file_list_t *new_files);
 int  ospkg_system_list_resolve_read_path(const ospkg_ctx_t *ctx,
@@ -459,6 +467,8 @@ ospkg_op_t    ospkg_op_from_str(const char *s);
 const char   *ospkg_state_to_str(ospkg_state_t st);
 ospkg_state_t ospkg_state_from_str(const char *s);
 bool ospkg_txn_exists(const ospkg_ctx_t *ctx);
+bool ospkg_retire_pending_exists(const ospkg_ctx_t *ctx);
+bool ospkg_has_incomplete_txn(const ospkg_ctx_t *ctx);
 int  ospkg_txn_load(const ospkg_ctx_t *ctx, ospkg_txn_t *out);
 int  ospkg_txn_save(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn);
 int  ospkg_txn_remove(const ospkg_ctx_t *ctx);

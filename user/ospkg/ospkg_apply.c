@@ -1002,10 +1002,15 @@ static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
     return do_finish_commit_inner(ctx, txn);
 }
 
+static int retire_pending_drain(const ospkg_ctx_t *ctx);
+
 int ospkg_recover(const ospkg_ctx_t *ctx)
 {
-    if (!ospkg_txn_exists(ctx)) {
+    if (!ospkg_has_incomplete_txn(ctx)) {
         return OSPKG_OK;
+    }
+    if (!ospkg_txn_exists(ctx)) {
+        return retire_pending_drain(ctx);
     }
     ospkg_txn_t txn;
     if (ospkg_txn_load(ctx, &txn) != 0) {
@@ -1016,12 +1021,14 @@ int ospkg_recover(const ospkg_ctx_t *ctx)
     fprintf(stderr, "ospkg: recovering incomplete transaction %s (op=%s, pkg=%s, state=%s)\n",
             txn.txn_id, ospkg_op_to_str(txn.op), txn.name, ospkg_state_to_str(txn.state));
 
+    int rc = OSPKG_ERR_RECOVER;
     switch (txn.state) {
     case OSPKG_STATE_DOWNLOAD:
     case OSPKG_STATE_VERIFY:
     case OSPKG_STATE_STAGE:
     case OSPKG_STATE_BACKUP:
-        return do_abort_cleanup(ctx, &txn);
+        rc = do_abort_cleanup(ctx, &txn);
+        break;
     case OSPKG_STATE_COMMIT: {
         bool published = false;
         if (txn.commit_db_changed && txn.commit_db_sha256[0]) {
@@ -1032,18 +1039,26 @@ int ospkg_recover(const ospkg_ctx_t *ctx)
             }
         }
         if (published) {
-            return do_finish_commit(ctx, &txn);
+            rc = do_finish_commit(ctx, &txn);
+        } else {
+            rc = do_rollback_apply(ctx, &txn);
         }
-        return do_rollback_apply(ctx, &txn);
+        break;
     }
     case OSPKG_STATE_COMMITTED:
     case OSPKG_STATE_CLEANUP:
-        return do_cleanup(ctx, &txn);
+        rc = do_cleanup(ctx, &txn);
+        break;
     case OSPKG_STATE_ROLLBACK_APPLY:
-        return do_rollback_apply(ctx, &txn);
+        rc = do_rollback_apply(ctx, &txn);
+        break;
     default:
         return OSPKG_ERR_RECOVER;
     }
+    if (rc == OSPKG_OK && ospkg_retire_pending_exists(ctx)) {
+        rc = retire_pending_drain(ctx);
+    }
+    return rc;
 }
 
 /* ---- Space pre-check ---- */
@@ -1243,7 +1258,9 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
                                   ospkg_db_t *db,
                                   ospkg_op_t op,
                                   const char *forced_disposition,
-                                  const char *prepared_archive_path)
+                                  const char *prepared_archive_path,
+                                  const char *const *exempt_owners,
+                                  size_t exempt_count)
 {
     bool is_boot = (entry->type == OSPKG_TYPE_KERNEL || entry->type == OSPKG_TYPE_BOOT);
     bool is_v2_pkg = (entry->format == 2);
@@ -1428,7 +1445,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     }
 
     /* Cross-package file ownership & disk lstat conflict checks */
-    rc = ospkg_check_file_conflicts(ctx, entry->name, &new_files);
+    rc = ospkg_check_file_conflicts_ex(ctx, entry->name, &new_files, exempt_owners, exempt_count);
     if (rc == OSPKG_OK) {
         rc = ospkg_check_disk_conflicts(ctx, &new_files);
     }
@@ -1483,11 +1500,25 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         (void)ospkg_files_list_load(prev_fl_path, &prev_files);
     }
 
+    ospkg_file_list_t *exempt_lists = NULL;
+    if (exempt_owners && exempt_count > 0) {
+        exempt_lists = (ospkg_file_list_t *)calloc(exempt_count, sizeof(ospkg_file_list_t));
+        if (exempt_lists) {
+            for (size_t ei = 0; ei < exempt_count; ei++) {
+                char epath[OSPKG_MAX_PATH];
+                if (exempt_owners[ei] &&
+                    make_files_list_path(ctx, exempt_owners[ei], epath, sizeof(epath)) == 0) {
+                    (void)ospkg_files_list_load(epath, &exempt_lists[ei]);
+                }
+            }
+        }
+    }
+
     char btmp_dir[OSPKG_MAX_PATH], bprev_dir[OSPKG_MAX_PATH], bold_dir[OSPKG_MAX_PATH];
     if (make_backup_dir(ctx, entry->name, "prev.tmp", btmp_dir, sizeof(btmp_dir)) != 0 ||
         make_backup_dir(ctx, entry->name, "prev", bprev_dir, sizeof(bprev_dir)) != 0 ||
         make_backup_dir(ctx, entry->name, "prev.old", bold_dir, sizeof(bold_dir)) != 0) {
-        ospkg_file_list_free(&prev_files);
+        ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
         ospkg_file_list_free(&new_files);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
@@ -1495,7 +1526,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
 
     (void)ospkg_rm_rf(btmp_dir);
     if (ospkg_mkdir_p(btmp_dir, 0755) != 0) {
-        ospkg_file_list_free(&prev_files);
+        ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
         ospkg_file_list_free(&new_files);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
@@ -1508,7 +1539,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     if (prev_db) {
         char dbline[OSPKG_INDEX_MAX_LINE + 2];
         if (ospkg_db_format_entry(prev_db, dbline, sizeof(dbline) - 1) != 0) {
-            ospkg_file_list_free(&prev_files);
+            ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
             ospkg_file_list_free(&new_files);
             (void)do_abort_cleanup(ctx, &txn);
             return OSPKG_ERR_IO;
@@ -1516,14 +1547,14 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         size_t dl = strlen(dbline);
         dbline[dl++] = '\n';
         if (ospkg_write_file_atomic(p_pkgprev, dbline, dl, 0644) != 0) {
-            ospkg_file_list_free(&prev_files);
+            ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
             ospkg_file_list_free(&new_files);
             (void)do_abort_cleanup(ctx, &txn);
             return OSPKG_ERR_IO;
         }
     } else {
         if (ospkg_write_file_atomic(p_pkgprev, "NONE\n", 5, 0644) != 0) {
-            ospkg_file_list_free(&prev_files);
+            ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
             ospkg_file_list_free(&new_files);
             (void)do_abort_cleanup(ctx, &txn);
             return OSPKG_ERR_IO;
@@ -1531,7 +1562,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     }
     if (ospkg_files_list_save(p_flprev, &prev_files) != 0 ||
         pkg_meta_backup(ctx, entry->name, btmp_dir) != 0) {
-        ospkg_file_list_free(&prev_files);
+        ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
         ospkg_file_list_free(&new_files);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
@@ -1573,6 +1604,14 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
             }
             const ospkg_file_entry_t *old_fe = NULL;
             bool old_owned = file_list_contains(&prev_files, fe->path, &old_fe);
+            if (!old_owned && exempt_lists) {
+                for (size_t ei = 0; ei < exempt_count; ei++) {
+                    if (file_list_contains(&exempt_lists[ei], fe->path, &old_fe)) {
+                        old_owned = true;
+                        break;
+                    }
+                }
+            }
             if (!old_owned) {
                 char sys_tgt[OSPKG_MAX_SYMLINK_TARGET];
                 bool sys_shadow = false;
@@ -2008,7 +2047,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
     ospkg_file_list_free(&backup_manifest);
-    ospkg_file_list_free(&prev_files);
+    ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
     ospkg_file_list_free(&new_files);
 
     return do_finish_commit(ctx, &txn);
@@ -2019,7 +2058,7 @@ backup_fail:
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
     ospkg_file_list_free(&backup_manifest);
-    ospkg_file_list_free(&prev_files);
+    ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
     ospkg_file_list_free(&new_files);
     (void)do_abort_cleanup(ctx, &txn);
     return backup_fail_rc;
@@ -2030,7 +2069,7 @@ commit_fail:
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
     ospkg_file_list_free(&backup_manifest);
-    ospkg_file_list_free(&prev_files);
+    ospkg_file_list_free(&prev_files); if (exempt_lists) { for (size_t _ei = 0; _ei < exempt_count; _ei++) ospkg_file_list_free(&exempt_lists[_ei]); free(exempt_lists); exempt_lists = NULL; }
     ospkg_file_list_free(&new_files);
     fprintf(stderr, "ospkg: commit failed for %s; rolling back\n", entry->name);
     int rrc = do_rollback_apply(ctx, &txn);
@@ -2048,7 +2087,7 @@ int ospkg_apply_package(const ospkg_ctx_t *ctx,
         const char *roots[1] = { entry->name };
         return ospkg_apply_plan(ctx, repo_url, plan, 1, roots, 1, db);
     }
-    return apply_package_internal(ctx, repo_url, entry, db, op, NULL, NULL);
+    return apply_package_internal(ctx, repo_url, entry, db, op, NULL, NULL, NULL, 0);
 }
 
 /* ---- Remove (legacy v1) ---- */
@@ -2442,17 +2481,28 @@ static bool v2_reboot_pending_active(const ospkg_ctx_t *ctx)
     return strcmp(stored_bid, ctx->boot_id) == 0;
 }
 
-int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
-                         const ospkg_index_entry_t *const *plan,
-                         size_t plan_count,
-                         const char *const *root_names, size_t root_count,
-                         const ospkg_pkginfo_t *infos,
-                         const ospkg_file_list_t *file_lists)
+static bool str_in_list(const char *const *list, size_t count, const char *name)
+{
+    if (!list || !name) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (list[i] && strcmp(list[i], name) == 0) return true;
+    }
+    return false;
+}
+
+static int ospkg_preflight_plan_ex(const ospkg_ctx_t *ctx, ospkg_db_t *db,
+                                   const ospkg_index_entry_t *const *plan,
+                                   size_t plan_count,
+                                   const char *const *root_names, size_t root_count,
+                                   const ospkg_pkginfo_t *infos,
+                                   const ospkg_file_list_t *file_lists,
+                                   const char *const *retired_pkgs,
+                                   size_t retired_count)
 {
     if (plan_count > 0 && (!plan || !infos || !file_lists)) {
         return OSPKG_ERR_VERIFY;
     }
-    if (ospkg_txn_exists(ctx)) {
+    if (ospkg_has_incomplete_txn(ctx)) {
         fprintf(stderr, "ospkg: incomplete transaction pending; run 'ospkg recover' first\n");
         return OSPKG_ERR_RECOVER;
     }
@@ -2619,6 +2669,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
     for (size_t i = 0; i < (db ? db->count : 0); i++) {
         const ospkg_db_entry_t *de = &db->entries[i];
         if (plan_contains_name(plan, plan_count, de->name)) continue;
+        if (str_in_list(retired_pkgs, retired_count, de->name)) continue;
         final[final_count].name = de->name;
         final[final_count].version_str = de->version_str;
         final[final_count].deps = de->deps;
@@ -2642,12 +2693,27 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
     int rc = OSPKG_ERR_VERIFY;
     pf_node_t *nodes = NULL;
     size_t node_count = 0, node_cap = 0;
+    ospkg_file_list_t *retired_lists = NULL;
     ospkg_file_list_t *prev_lists = (ospkg_file_list_t *)calloc(
         plan_count ? plan_count : 1, sizeof(ospkg_file_list_t));
     bool *prev_exists = (bool *)calloc(plan_count ? plan_count : 1, sizeof(bool));
     if (!prev_lists || !prev_exists) {
         rc = OSPKG_ERR_IO;
         goto preflight_done;
+    }
+    if (retired_count > 0) {
+        retired_lists = (ospkg_file_list_t *)calloc(retired_count, sizeof(ospkg_file_list_t));
+        if (!retired_lists) {
+            rc = OSPKG_ERR_IO;
+            goto preflight_done;
+        }
+        for (size_t ri = 0; ri < retired_count; ri++) {
+            char rrel[OSPKG_MAX_PATH], rlp[OSPKG_MAX_PATH];
+            snprintf(rrel, sizeof(rrel), "files/%s.list", retired_pkgs[ri]);
+            if (ospkg_pkg_path(ctx, rrel, rlp, sizeof(rlp)) == 0) {
+                (void)ospkg_files_list_load(rlp, &retired_lists[ri]);
+            }
+        }
     }
 
     /* Dependency and conflict checks over the final package set. */
@@ -2665,6 +2731,19 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                 fprintf(stderr, "ospkg: dependency '%s' version %s does not satisfy '%s' for %s\n",
                         dep->name, final[fi].version_str, dep->min_ver_str, e->name);
                 goto preflight_done;
+            }
+        }
+    }
+    /* Ensure no remaining installed/planned package still depends on a retired package. */
+    if (retired_count > 0) {
+        for (size_t i = 0; i < final_count; i++) {
+            for (size_t d = 0; d < final[i].dep_count; d++) {
+                const ospkg_dep_t *dep = &final[i].deps[d];
+                if (str_in_list(retired_pkgs, retired_count, dep->name)) {
+                    fprintf(stderr, "ospkg: cannot retire '%s': required by '%s'\n",
+                            dep->name, final[i].name);
+                    goto preflight_done;
+                }
             }
         }
     }
@@ -2701,6 +2780,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             owner[nlen - 5] = '\0';
             bool is_sys = (strcmp(owner, "system") == 0);
             if (!is_sys && plan_contains_name(plan, plan_count, owner)) continue;
+            if (!is_sys && str_in_list(retired_pkgs, retired_count, owner)) continue;
             char lp[OSPKG_MAX_PATH];
             if (snprintf(lp, sizeof(lp), "%s/%s", files_dir, de->d_name) >=
                 (int)sizeof(lp)) {
@@ -2899,6 +2979,16 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                 (ospkg_file_list_find_const(&prev_lists[i], fe->path) != NULL);
             if (old_owned) {
                 old_fe = ospkg_file_list_find_const(&prev_lists[i], fe->path);
+            } else if (retired_lists) {
+                for (size_t ri = 0; ri < retired_count; ri++) {
+                    const ospkg_file_entry_t *rf =
+                        ospkg_file_list_find_const(&retired_lists[ri], fe->path);
+                    if (rf) {
+                        old_owned = true;
+                        old_fe = rf;
+                        break;
+                    }
+                }
             }
             struct stat st;
             if (lstat(dst, &st) == 0) {
@@ -3020,6 +3110,12 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
     rc = OSPKG_OK;
 
 preflight_done:
+    if (retired_lists) {
+        for (size_t ri = 0; ri < retired_count; ri++) {
+            ospkg_file_list_free(&retired_lists[ri]);
+        }
+        free(retired_lists);
+    }
     for (size_t i = 0; i < plan_count; i++) {
         if (prev_lists) ospkg_file_list_free(&prev_lists[i]);
     }
@@ -3028,6 +3124,17 @@ preflight_done:
     free(nodes);
     free(final);
     return rc;
+}
+
+int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
+                         const ospkg_index_entry_t *const *plan,
+                         size_t plan_count,
+                         const char *const *root_names, size_t root_count,
+                         const ospkg_pkginfo_t *infos,
+                         const ospkg_file_list_t *file_lists)
+{
+    return ospkg_preflight_plan_ex(ctx, db, plan, plan_count, root_names,
+                                   root_count, infos, file_lists, NULL, 0);
 }
 
 typedef enum {
@@ -3158,6 +3265,355 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
     return OSPKG_OK;
 }
 
+
+static int cmp_cstr_ptr(const void *a, const void *b)
+{
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return strcmp(sa, sb);
+}
+
+static int collect_retired_packages(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                                    const ospkg_index_entry_t *const *plan,
+                                    size_t plan_count,
+                                    const ospkg_pkginfo_t *infos,
+                                    const char ***out_retired,
+                                    size_t *out_count)
+{
+    *out_retired = NULL;
+    *out_count = 0;
+    if (!db || !infos || plan_count == 0) return OSPKG_OK;
+
+    size_t cap = 0, count = 0;
+    const char **list = NULL;
+    for (size_t i = 0; i < plan_count; i++) {
+        for (size_t j = 0; j < infos[i].replace_count; j++) {
+            const char *rname = infos[i].replaces[j];
+            if (!rname || !rname[0]) continue;
+            if (plan_contains_name(plan, plan_count, rname)) continue;
+            const ospkg_db_entry_t *ent = ospkg_db_find_const(db, rname);
+            if (!ent) continue;
+            if (str_in_list(list, count, rname)) continue;
+            if (strcmp(rname, "init") == 0) {
+                fprintf(stderr, "ospkg: refusing to retire protected package 'init'\n");
+                free(list);
+                return OSPKG_ERR_VERIFY;
+            }
+            if (!ctx->force && strcmp(ent->disposition, "protected") == 0) {
+                fprintf(stderr, "ospkg: refusing to retire protected package '%s' (use --force)\n",
+                        rname);
+                free(list);
+                return OSPKG_ERR_VERIFY;
+            }
+            if (count == cap) {
+                size_t ncap = cap ? cap * 2 : 8;
+                const char **nl = (const char **)realloc(list, ncap * sizeof(*nl));
+                if (!nl) {
+                    free(list);
+                    return OSPKG_ERR_IO;
+                }
+                list = nl;
+                cap = ncap;
+            }
+            list[count++] = ent->name;
+        }
+    }
+    if (count > 1) {
+        qsort(list, count, sizeof(*list), cmp_cstr_ptr);
+    }
+    *out_retired = list;
+    *out_count = count;
+    return OSPKG_OK;
+}
+
+static int retire_pending_write(const ospkg_ctx_t *ctx,
+                                const char *const *retired, size_t count)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "state/retire.pending", p, sizeof(p)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    char dir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "state", dir, sizeof(dir)) != 0 ||
+        ospkg_mkdir_p(dir, 0755) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    size_t cap = count * (OSPKG_MAX_NAME + 2) + 16;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return OSPKG_ERR_IO;
+    size_t used = 0;
+    for (size_t i = 0; i < count; i++) {
+        int n = snprintf(buf + used, cap - used, "%s\n", retired[i]);
+        if (n < 0 || used + (size_t)n >= cap) {
+            free(buf);
+            return OSPKG_ERR_IO;
+        }
+        used += (size_t)n;
+    }
+    int rc = ospkg_write_file_atomic(p, buf, used, 0644);
+    free(buf);
+    return (rc == 0) ? OSPKG_OK : OSPKG_ERR_IO;
+}
+
+static void retire_pending_clear(const ospkg_ctx_t *ctx)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "state/retire.pending", p, sizeof(p)) == 0) {
+        (void)unlink(p);
+    }
+}
+
+static bool path_owned_by_other_pkg(const ospkg_ctx_t *ctx, const char *self_name,
+                                    const char *path)
+{
+    char files_dir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "files", files_dir, sizeof(files_dir)) != 0) {
+        return false;
+    }
+    DIR *d = opendir(files_dir);
+    if (!d) return false;
+    char self_file[OSPKG_MAX_NAME + 8];
+    snprintf(self_file, sizeof(self_file), "%s.list", self_name);
+    bool owned = false;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && !owned) {
+        size_t nlen = strlen(de->d_name);
+        if (nlen <= 5 || strcmp(de->d_name + nlen - 5, ".list") != 0) continue;
+        if (strcmp(de->d_name, self_file) == 0) continue;
+        if (strcmp(de->d_name, "system.list") == 0) continue;
+        char lp[OSPKG_MAX_PATH];
+        if (snprintf(lp, sizeof(lp), "%s/%s", files_dir, de->d_name) >= (int)sizeof(lp)) continue;
+        ospkg_file_list_t fl;
+        if (ospkg_files_list_load(lp, &fl) == 0) {
+            if (ospkg_file_list_find_const(&fl, path) != NULL) {
+                owned = true;
+            }
+            ospkg_file_list_free(&fl);
+        }
+    }
+    closedir(d);
+    return owned;
+}
+
+static int retire_replaced_package(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *db)
+{
+    const ospkg_db_entry_t *ent = ospkg_db_find_const(db, name);
+    if (!ent) return OSPKG_OK;
+
+    char fl_path[OSPKG_MAX_PATH];
+    if (make_files_list_path(ctx, name, fl_path, sizeof(fl_path)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    ospkg_file_list_t fl, delete_fl, residue_fl, backup_manifest;
+    memset(&fl, 0, sizeof(fl));
+    memset(&delete_fl, 0, sizeof(delete_fl));
+    memset(&residue_fl, 0, sizeof(residue_fl));
+    memset(&backup_manifest, 0, sizeof(backup_manifest));
+    (void)ospkg_files_list_load(fl_path, &fl);
+    residue_fl.format = 2;
+    snprintf(residue_fl.owner, sizeof(residue_fl.owner), "%s", name);
+    delete_fl.format = 2;
+    snprintf(delete_fl.owner, sizeof(delete_fl.owner), "%s", name);
+
+    int rc = OSPKG_OK;
+    for (size_t i = 0; i < fl.count; i++) {
+        const ospkg_file_entry_t *fe = &fl.entries[i];
+        if (path_owned_by_other_pkg(ctx, name, fe->path)) {
+            continue;
+        }
+        bool is_cfg = (fe->kind == OSPKG_NODE_FILE &&
+                       strcmp(fe->disposition, "config") == 0);
+        if (is_cfg) {
+            if (ospkg_file_list_push_node(&residue_fl, fe) != 0) {
+                rc = OSPKG_ERR_IO;
+                goto retire_done;
+            }
+        } else {
+            if (ospkg_file_list_push_node(&delete_fl, fe) != 0) {
+                rc = OSPKG_ERR_IO;
+                goto retire_done;
+            }
+        }
+    }
+
+    ospkg_txn_t txn;
+    memset(&txn, 0, sizeof(txn));
+    snprintf(txn.txn_id, sizeof(txn.txn_id), "%llu-%ld",
+             (unsigned long long)time(NULL), (long)getpid());
+    txn.op = OSPKG_OP_RETIRE;
+    txn.state = OSPKG_STATE_BACKUP;
+    snprintf(txn.name, sizeof(txn.name), "%s", name);
+    snprintf(txn.target_version, sizeof(txn.target_version), "%s", "-");
+    snprintf(txn.prev_version, sizeof(txn.prev_version), "%s", ent->version_str);
+    txn.type = ent->type;
+    snprintf(txn.pkg_sha256, sizeof(txn.pkg_sha256), "%s", ent->sha256);
+    txn.backup_manifest = 1;
+    if (ospkg_txn_save(ctx, &txn) != 0) {
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+
+    char btmp_dir[OSPKG_MAX_PATH], bprev_dir[OSPKG_MAX_PATH], bold_dir[OSPKG_MAX_PATH];
+    if (make_backup_dir(ctx, name, "prev.tmp", btmp_dir, sizeof(btmp_dir)) != 0 ||
+        make_backup_dir(ctx, name, "prev", bprev_dir, sizeof(bprev_dir)) != 0 ||
+        make_backup_dir(ctx, name, "prev.old", bold_dir, sizeof(bold_dir)) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+    (void)ospkg_rm_rf(btmp_dir);
+    if (ospkg_mkdir_p(btmp_dir, 0755) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+    char p_pkgprev[OSPKG_MAX_PATH], p_flprev[OSPKG_MAX_PATH], p_added[OSPKG_MAX_PATH];
+    snprintf(p_pkgprev, sizeof(p_pkgprev), "%s/PKGINFO.prev", btmp_dir);
+    snprintf(p_flprev, sizeof(p_flprev), "%s/files.prev.list", btmp_dir);
+    snprintf(p_added, sizeof(p_added), "%s/added.list", btmp_dir);
+    char dbline[OSPKG_INDEX_MAX_LINE + 2];
+    if (ospkg_db_format_entry(ent, dbline, sizeof(dbline) - 1) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+    size_t dl = strlen(dbline);
+    dbline[dl++] = '\n';
+    if (ospkg_write_file_atomic(p_pkgprev, dbline, dl, 0644) != 0 ||
+        ospkg_files_list_save(p_flprev, &fl) != 0 ||
+        ospkg_write_file_atomic(p_added, "", 0, 0644) != 0 ||
+        pkg_meta_backup(ctx, name, btmp_dir) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+    for (size_t i = 0; i < delete_fl.count; i++) {
+        char dst[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, delete_fl.entries[i].path, dst, sizeof(dst)) != 0 ||
+            backup_node_for_rollback(dst, &delete_fl.entries[i], btmp_dir, &backup_manifest) != 0) {
+            (void)do_abort_cleanup(ctx, &txn);
+            rc = OSPKG_ERR_IO;
+            goto retire_done;
+        }
+    }
+    if (write_backup_snapshot_meta(btmp_dir, txn.txn_id, &backup_manifest) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+    (void)ospkg_fsync_dir(btmp_dir);
+    (void)ospkg_rm_rf(bold_dir);
+    struct stat st_prev;
+    if (stat(bprev_dir, &st_prev) == 0) {
+        if (rename(bprev_dir, bold_dir) != 0) {
+            (void)do_abort_cleanup(ctx, &txn);
+            rc = OSPKG_ERR_IO;
+            goto retire_done;
+        }
+    }
+    if (rename(btmp_dir, bprev_dir) != 0) {
+        (void)rename(bold_dir, bprev_dir);
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto retire_done;
+    }
+
+    txn.state = OSPKG_STATE_COMMIT;
+    if (ospkg_txn_save(ctx, &txn) != 0) {
+        rc = do_rollback_apply(ctx, &txn);
+        rc = (rc == OSPKG_OK) ? OSPKG_ERR_IO : OSPKG_ERR_RECOVER;
+        goto retire_done;
+    }
+    for (size_t i = 0; i < delete_fl.count; i++) {
+        char dst[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, delete_fl.entries[i].path, dst, sizeof(dst)) != 0 ||
+            (unlink(dst) != 0 && errno != ENOENT)) {
+            rc = OSPKG_ERR_IO;
+            int rr = do_rollback_apply(ctx, &txn);
+            rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+            goto retire_done;
+        }
+        prune_empty_parent_dirs(ctx, delete_fl.entries[i].path);
+    }
+    if (residue_fl.count > 0) {
+        if (ospkg_files_list_save(fl_path, &residue_fl) != 0) {
+            rc = OSPKG_ERR_IO;
+            int rr = do_rollback_apply(ctx, &txn);
+            rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+            goto retire_done;
+        }
+    } else {
+        (void)unlink(fl_path);
+    }
+    pkg_meta_remove(ctx, name);
+    (void)ospkg_db_remove(db, name);
+    if (ospkg_db_content_sha256(ctx, db, txn.commit_db_sha256) != 0) {
+        rc = OSPKG_ERR_IO;
+        int rr = do_rollback_apply(ctx, &txn);
+        rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+        goto retire_done;
+    }
+    txn.commit_db_changed = 1;
+    txn.post_commit_links = 1;
+    txn.reboot_required = 0;
+    if (ospkg_txn_save(ctx, &txn) != 0 || ospkg_db_save(ctx, db) != 0) {
+        rc = OSPKG_ERR_IO;
+        int rr = do_rollback_apply(ctx, &txn);
+        rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+        goto retire_done;
+    }
+    rc = do_finish_commit(ctx, &txn);
+    if (rc == OSPKG_OK) {
+        printf("ospkg: retired replaced package %s\n", name);
+    }
+
+retire_done:
+    ospkg_file_list_free(&fl);
+    ospkg_file_list_free(&delete_fl);
+    ospkg_file_list_free(&residue_fl);
+    ospkg_file_list_free(&backup_manifest);
+    return rc;
+}
+
+static int retire_pending_drain(const ospkg_ctx_t *ctx)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "state/retire.pending", p, sizeof(p)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    char *buf = NULL;
+    size_t len = 0;
+    if (ospkg_read_file_all(p, 16384, &buf, &len) != 0) {
+        return OSPKG_ERR_RECOVER;
+    }
+    ospkg_db_t db;
+    memset(&db, 0, sizeof(db));
+    if (ospkg_db_load(ctx, &db) != 0) {
+        free(buf);
+        return OSPKG_ERR_RECOVER;
+    }
+    int rc = OSPKG_OK;
+    char *cur = buf;
+    while (*cur && rc == OSPKG_OK) {
+        char *nl = strchr(cur, '\n');
+        if (nl) *nl = '\0';
+        if (*cur && ospkg_validate_name(cur)) {
+            if (ospkg_db_find_const(&db, cur)) {
+                fprintf(stderr, "ospkg: recovering pending retirement of '%s'\n", cur);
+                rc = retire_replaced_package(ctx, cur, &db);
+            }
+        }
+        if (!nl) break;
+        cur = nl + 1;
+    }
+    ospkg_db_free(&db);
+    free(buf);
+    if (rc == OSPKG_OK) {
+        retire_pending_clear(ctx);
+    }
+    return rc;
+}
+
 int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
                      const ospkg_index_entry_t *const *plan, size_t plan_count,
                      const char *const *root_names, size_t root_count,
@@ -3165,7 +3621,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
 {
     if (plan_count == 0) return OSPKG_OK;
     if (!plan || !db) return OSPKG_ERR_VERIFY;
-    if (ctx->dry_run && ospkg_txn_exists(ctx)) {
+    if (ctx->dry_run && ospkg_has_incomplete_txn(ctx)) {
         fprintf(stderr, "ospkg: incomplete transaction pending; dry-run will not recover\n");
         return OSPKG_ERR_RECOVER;
     }
@@ -3248,10 +3704,18 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
         }
         verified++;
     }
+    const char **retired_pkgs = NULL;
+    size_t retired_count = 0;
+    if (rc == OSPKG_OK) {
+        rc = collect_retired_packages(ctx, db, plan, plan_count, infos,
+                                      &retired_pkgs, &retired_count);
+        if (rc != OSPKG_OK) ospkg_progress_clear();
+    }
     if (rc == OSPKG_OK) {
         ospkg_progress_stage("checking %zu package(s)", plan_count);
-        rc = ospkg_preflight_plan(ctx, db, plan, plan_count, root_names,
-                                  root_count, infos, fls);
+        rc = ospkg_preflight_plan_ex(ctx, db, plan, plan_count, root_names,
+                                     root_count, infos, fls,
+                                     retired_pkgs, retired_count);
         if (rc != OSPKG_OK) ospkg_progress_clear();
     }
     if (rc == OSPKG_OK && ctx->dry_run) {
@@ -3293,11 +3757,17 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
             }
             ospkg_file_list_free(&prev_fl);
         }
+        for (size_t ri = 0; ri < retired_count; ri++) {
+            printf("dry-run: retire %s (replaced)\n", retired_pkgs[ri]);
+        }
         printf("dry-run: %zu package(s); no changes written\n", plan_count);
         rc = OSPKG_OK;
     } else if (rc == OSPKG_OK) {
+        if (retired_count > 0) {
+            rc = retire_pending_write(ctx, retired_pkgs, retired_count);
+        }
         bool batch_reboot_required = false;
-        for (size_t k = 0; k < plan_count; k++) {
+        for (size_t k = 0; k < plan_count && rc == OSPKG_OK; k++) {
             size_t idx = order[k];
             const ospkg_index_entry_t *e = plan[idx];
             const ospkg_db_entry_t *prev = ospkg_db_find_const(db, e->name);
@@ -3322,7 +3792,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
             ospkg_progress_stage("%s %s (%zu/%zu)",
                                  op == OSPKG_OP_UPGRADE ? "upgrading" : "installing",
                                  e->name, k + 1, plan_count);
-            rc = apply_package_internal(ctx, repo_url, e, db, op, disp, p);
+            rc = apply_package_internal(ctx, repo_url, e, db, op, disp, p, retired_pkgs, retired_count);
             if (rc != OSPKG_OK) {
                 ospkg_progress_clear();
                 fprintf(stderr, "ospkg: failed on '%s' (%zu/%zu committed before failure)\n",
@@ -3339,6 +3809,14 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
                    op == OSPKG_OP_UPGRADE ? "upgraded" : "installed",
                    e->name, e->version_str);
         }
+        if (rc == OSPKG_OK && retired_count > 0) {
+            for (size_t ri = 0; ri < retired_count && rc == OSPKG_OK; ri++) {
+                rc = retire_replaced_package(ctx, retired_pkgs[ri], db);
+            }
+            if (rc == OSPKG_OK) {
+                retire_pending_clear(ctx);
+            }
+        }
         if (rc == OSPKG_OK && batch_reboot_required && !ospkg_is_offline_root(ctx)) {
             printf("ospkg: reboot required to activate updated system packages (run 'reboot')\n");
         }
@@ -3348,6 +3826,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
     for (size_t i = 0; i < plan_count; i++) {
         ospkg_file_list_free(&fls[i]);
     }
+    free(retired_pkgs);
     free(order);
     free(paths);
     free(infos);

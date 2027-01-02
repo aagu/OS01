@@ -782,8 +782,10 @@ int ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl)
     return rc;
 }
 
-int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
-                               const ospkg_file_list_t *new_files)
+int ospkg_check_file_conflicts_ex(const ospkg_ctx_t *ctx, const char *self_name,
+                                  const ospkg_file_list_t *new_files,
+                                  const char *const *exempt_owners,
+                                  size_t exempt_count)
 {
     char files_dir[OSPKG_MAX_PATH];
     if (ospkg_pkg_path(ctx, "files", files_dir, sizeof(files_dir)) != 0) {
@@ -805,6 +807,21 @@ int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
         }
         if (strcmp(de->d_name, self_file) == 0) {
             continue;
+        }
+        if (exempt_owners && exempt_count > 0) {
+            char owner_name[OSPKG_MAX_NAME];
+            if (nlen - 5 < sizeof(owner_name)) {
+                memcpy(owner_name, de->d_name, nlen - 5);
+                owner_name[nlen - 5] = '\0';
+                bool exempt = false;
+                for (size_t ei = 0; ei < exempt_count; ei++) {
+                    if (exempt_owners[ei] && strcmp(exempt_owners[ei], owner_name) == 0) {
+                        exempt = true;
+                        break;
+                    }
+                }
+                if (exempt) continue;
+            }
         }
         bool is_system = (strcmp(de->d_name, "system.list") == 0);
         char list_path[OSPKG_MAX_PATH];
@@ -837,6 +854,12 @@ int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
     }
     closedir(d);
     return rc;
+}
+
+int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
+                               const ospkg_file_list_t *new_files)
+{
+    return ospkg_check_file_conflicts_ex(ctx, self_name, new_files, NULL, 0);
 }
 
 int ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,

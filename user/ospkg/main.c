@@ -154,7 +154,7 @@ static int cmd_update(const ospkg_ctx_t *ctx)
 static int cmd_list(const ospkg_ctx_t *ctx)
 {
     /* Strictly read-only: no lock, no disk writes, warn on pending txn.log */
-    if (ospkg_txn_exists(ctx)) {
+    if (ospkg_has_incomplete_txn(ctx)) {
         fprintf(stderr, "ospkg: warning: incomplete transaction detected; run 'ospkg recover'\n");
     }
 
@@ -809,7 +809,7 @@ static int ospkg_main_impl(int argc, char **argv)
     }
 
     if (dry_run) {
-        if (ospkg_txn_exists(&ctx)) {
+        if (ospkg_has_incomplete_txn(&ctx)) {
             fprintf(stderr,
                     "ospkg: incomplete transaction pending; dry-run refuses to recover\n");
             return OSPKG_ERR_RECOVER;
@@ -891,7 +891,7 @@ static int ospkg_main_impl(int argc, char **argv)
         return rrc;
     }
 
-    if (ospkg_txn_exists(&ctx)) {
+    if (ospkg_has_incomplete_txn(&ctx)) {
         int rrc = ospkg_recover(&ctx);
         if (rrc != OSPKG_OK) {
             ospkg_lock_release(&lk);

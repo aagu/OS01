@@ -15,6 +15,7 @@ const char *ospkg_op_to_str(ospkg_op_t op)
     case OSPKG_OP_REMOVE:   return "remove";
     case OSPKG_OP_ROLLBACK: return "rollback";
     case OSPKG_OP_PURGE:    return "purge";
+    case OSPKG_OP_RETIRE:   return "retire";
     default:                return "none";
     }
 }
@@ -27,6 +28,7 @@ ospkg_op_t ospkg_op_from_str(const char *s)
     if (strcmp(s, "remove") == 0)   return OSPKG_OP_REMOVE;
     if (strcmp(s, "rollback") == 0) return OSPKG_OP_ROLLBACK;
     if (strcmp(s, "purge") == 0)    return OSPKG_OP_PURGE;
+    if (strcmp(s, "retire") == 0)   return OSPKG_OP_RETIRE;
     return OSPKG_OP_NONE;
 }
 
@@ -67,6 +69,21 @@ bool ospkg_txn_exists(const ospkg_ctx_t *ctx)
     }
     struct stat st;
     return stat(p, &st) == 0;
+}
+
+bool ospkg_retire_pending_exists(const ospkg_ctx_t *ctx)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "state/retire.pending", p, sizeof(p)) != 0) {
+        return false;
+    }
+    struct stat st;
+    return stat(p, &st) == 0;
+}
+
+bool ospkg_has_incomplete_txn(const ospkg_ctx_t *ctx)
+{
+    return ospkg_txn_exists(ctx) || ospkg_retire_pending_exists(ctx);
 }
 
 void ospkg_txn_clean_orphan_tmp(const ospkg_ctx_t *ctx)

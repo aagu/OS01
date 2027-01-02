@@ -34,7 +34,10 @@
   "links": [],
   "name": "libgfx",
   "protected": false,
-  "revision": 1,
+  "replaces": [
+    "libgui"
+  ],
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,

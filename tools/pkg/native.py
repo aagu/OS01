@@ -64,6 +64,7 @@ def load_recipe_file(path: Path) -> dict[str, Any]:
                 "type": data.get("type", "user"),
                 "deps": data.get("depends", []),
                 "conflicts": data.get("conflicts", []),
+                "replaces": data.get("replaces", []),
                 "description": data.get("description", ""),
                 "license": data.get("license"),
                 "license_files": data.get("license_files", []),
@@ -247,6 +248,7 @@ def recipe_pkginfo(
         "reboot_required": recipe.get("reboot_required", False),
         "deps": list(recipe.get("depends", [])),
         "conflicts": list(recipe.get("conflicts", [])),
+        "replaces": list(recipe.get("replaces", [])),
         "description": recipe.get("description", ""),
         "license": recipe.get("license"),
         "protected": recipe.get("protected", False),
@@ -304,6 +306,7 @@ def available_packages(
             "package": name,
             "depends": list(recipe.get("depends", [])),
             "conflicts": list(recipe.get("conflicts", [])),
+        "replaces": list(recipe.get("replaces", [])),
             "recipe": recipe,
         }
     for out_name, entry in external_cfg.items():
@@ -317,6 +320,7 @@ def available_packages(
             "package": entry.get("package", out_name),
             "depends": list(entry.get("depends", [])),
             "conflicts": list(entry.get("conflicts", [])),
+            "replaces": list(entry.get("replaces", [])),
             "entry": entry,
         }
     return available
