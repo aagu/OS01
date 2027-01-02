@@ -43,6 +43,7 @@ static inline int64_t task_tgid(const task_t *t)
 
 bool signal_wait_should_abort(const struct task_struct *owner);
 void schedule(void);
+static inline void arch_local_irq_enable(void) {}
 void *kmalloc(size_t size);
 size_t kfree(void *ptr);
 
