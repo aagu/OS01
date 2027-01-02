@@ -1343,7 +1343,6 @@ int ospkg_sync_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
     ospkg_file_list_free(&new_sys);
 
 done:
-    ospkg_progress_clear();
     free(sym_rows);
     sync_str_list_free(&old_managed);
     sync_str_list_free(&new_managed);
