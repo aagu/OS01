@@ -485,15 +485,15 @@ def check_online_sqlite(ctx: Ctx, guest: Guest, label: str) -> None:
     if rc != 0 or not re.search(r"(?m)^42\s*$", out):
         raise AssertionError(f"{label}: sqlite3 query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg --local-repo " + LOCAL_REPO + " owner /bin/sqlite3")
+    rc, out, _ = guest.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " owner /bin/sqlite3")
     if rc != 0 or "/bin/sqlite3\tsqlite3\t" not in out:
         raise AssertionError(f"{label}: owner query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg --local-repo " + LOCAL_REPO + " files sqlite3")
+    rc, out, _ = guest.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " files sqlite3")
     if rc != 0 or "/bin/sqlite3" not in out:
         raise AssertionError(f"{label}: files query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+    rc, out, _ = guest.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " verify")
     if rc != 0:
         raise AssertionError(f"{label}: verify failed rc={rc} out={out!r}")
 
@@ -511,13 +511,13 @@ def case_functional_preinstalled(ctx: Ctx) -> None:
             files_sqlite="present", reboot_pending="absent",
         )
 
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " list")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " list")
         if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[installed\]", out):
             raise AssertionError(f"list (preinstalled): rc={rc} out={out!r}")
 
         check_online_sqlite(ctx, g, "functional_preinstalled/installed")
 
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " remove sqlite3")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " remove sqlite3")
         if rc != 0:
             raise AssertionError(f"remove sqlite3 rc={rc} out={out!r}")
         rc, _, _ = g.run_cmd("test ! -e /bin/sqlite3")
@@ -526,11 +526,11 @@ def case_functional_preinstalled(ctx: Ctx) -> None:
         rc, _, _ = g.run_cmd("test ! -e " + FILES_SQLITE_PATH)
         if rc != 0:
             raise AssertionError("remove sqlite3 did not delete files/sqlite3.list")
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " verify")
         if rc != 0:
             raise AssertionError(f"verify after remove rc={rc} out={out!r}")
 
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " install sqlite3")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " install sqlite3")
         if rc != 0:
             raise AssertionError(f"reinstall sqlite3 rc={rc} out={out!r}")
         check_online_sqlite(ctx, g, "functional_preinstalled/reinstalled")
@@ -578,7 +578,7 @@ def case_functional_uninstalled(ctx: Ctx) -> None:
         rc, _, _ = g.run_cmd("test ! -e /bin/sqlite3")
         if rc != 0:
             raise AssertionError("functional_uninstalled: /bin/sqlite3 present at boot")
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " list")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " list")
         if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[available\]", out):
             raise AssertionError(f"list (uninstalled): rc={rc} out={out!r}")
         if not re.search(r"(?m)^gui-catalog-sample\s+.*\[available\]", out):
@@ -592,33 +592,33 @@ def case_functional_uninstalled(ctx: Ctx) -> None:
         )
         if rc != 0:
             raise AssertionError("functional_uninstalled: sample GUI app files present before install")
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " install gui-catalog-sample")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " install gui-catalog-sample")
         if rc != 0:
             raise AssertionError(f"install gui-catalog-sample rc={rc} out={out!r}")
         for path in sample_paths:
             rc, _, _ = g.run_cmd("test -f " + path)
             if rc != 0:
                 raise AssertionError(f"functional_uninstalled: missing installed {path}")
-            rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " owner " + path)
+            rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " owner " + path)
             if rc != 0 or (path + "\tgui-catalog-sample\t") not in out:
                 raise AssertionError(
                     f"owner query for {path} failed rc={rc} out={out!r}"
                 )
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " verify")
         if rc != 0:
             raise AssertionError(f"verify after sample install rc={rc} out={out!r}")
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " remove gui-catalog-sample")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " remove gui-catalog-sample")
         if rc != 0:
             raise AssertionError(f"remove gui-catalog-sample rc={rc} out={out!r}")
         for path in sample_paths:
             rc, _, _ = g.run_cmd("test ! -e " + path)
             if rc != 0:
                 raise AssertionError(f"functional_uninstalled: {path} still present after remove")
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " verify")
         if rc != 0:
             raise AssertionError(f"verify after sample remove rc={rc} out={out!r}")
 
-        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " install sqlite3")
+        rc, out, _ = g.run_cmd("ospkg -q --local-repo " + LOCAL_REPO + " install sqlite3")
         if rc != 0:
             raise AssertionError(f"install sqlite3 rc={rc} out={out!r}")
         check_online_sqlite(ctx, g, "functional_uninstalled/installed")
@@ -682,7 +682,7 @@ def case_backup_post_swap(ctx: Ctx) -> None:
         first = require_sentinel_line(g.sess.text, 0)
         assert_sentinel(first, txn="absent", sqlite3="present")
         rc, out, _ = g.run_cmd(
-            "OSPKG_TEST_FAIL_AT=BACKUP_POST_SWAP ospkg --local-repo "
+            "OSPKG_TEST_FAIL_AT=BACKUP_POST_SWAP ospkg -q --local-repo "
             + LOCAL_REPO + " remove sqlite3"
         )
         if rc != 99:
@@ -754,7 +754,7 @@ def case_commit_mid(ctx: Ctx) -> None:
     with ctx.make_guest(disk, case_dir, "boot1") as g:
         g.wait_boot()
         rc, out, _ = g.run_cmd(
-            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg --local-repo "
+            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg -q --local-repo "
             + LOCAL_REPO + " remove sqlite3"
         )
         if rc != 99:
@@ -814,7 +814,7 @@ def case_db_published(ctx: Ctx) -> None:
         first = require_sentinel_line(g.sess.text, 0)
         assert_sentinel(first, txn="absent", sqlite3="absent", db_sqlite="absent")
         rc, out, _ = g.run_cmd(
-            "OSPKG_TEST_FAIL_AT=DB_PUBLISHED ospkg --local-repo "
+            "OSPKG_TEST_FAIL_AT=DB_PUBLISHED ospkg -q --local-repo "
             + LOCAL_REPO + " install sqlite3"
         )
         if rc != 99:
@@ -884,12 +884,12 @@ def case_rollback_mid(ctx: Ctx) -> None:
     with ctx.make_guest(disk, case_dir, "boot1") as g:
         g.wait_boot()
         rc, out, _ = g.run_cmd(
-            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg --local-repo "
+            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg -q --local-repo "
             + LOCAL_REPO + " remove sqlite3"
         )
         if rc != 99:
             raise AssertionError(f"rollback_mid COMMIT_MID rc={rc}, expected 99; out={out!r}")
-        rc, out, _ = g.run_cmd("OSPKG_TEST_FAIL_AT=ROLLBACK_MID ospkg recover")
+        rc, out, _ = g.run_cmd("OSPKG_TEST_FAIL_AT=ROLLBACK_MID ospkg -q recover")
         if rc != 99:
             raise AssertionError(f"rollback_mid ROLLBACK_MID rc={rc}, expected 99; out={out!r}")
         ctx.poweroff_and_fsck(g, disk, "rollback_mid/boot1")
@@ -950,7 +950,7 @@ def case_corrupted_backup(ctx: Ctx) -> None:
     with ctx.make_guest(disk, case_dir, "boot1") as g:
         g.wait_boot()
         rc, out, _ = g.run_cmd(
-            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg --local-repo "
+            "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg -q --local-repo "
             + LOCAL_REPO + " remove sqlite3"
         )
         if rc != 99:
@@ -1260,15 +1260,15 @@ def check_signed_sqlite(guest: Guest, label: str) -> None:
     if rc != 0 or not re.search(r"(?m)^42\s*$", out):
         raise AssertionError(f"{label}: sqlite3 query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg owner /bin/sqlite3")
+    rc, out, _ = guest.run_cmd("ospkg -q owner /bin/sqlite3")
     if rc != 0 or "/bin/sqlite3\tsqlite3\t" not in out:
         raise AssertionError(f"{label}: owner query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg files sqlite3")
+    rc, out, _ = guest.run_cmd("ospkg -q files sqlite3")
     if rc != 0 or "/bin/sqlite3" not in out:
         raise AssertionError(f"{label}: files query failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg verify")
+    rc, out, _ = guest.run_cmd("ospkg -q verify")
     # The signed-channel cases rewrite /etc/ospkg/repo.conf before boot to
     # point at the local HTTP snapshot.  base-files owns that path as a
     # config baseline, so verify is expected to report exactly this
@@ -1281,7 +1281,7 @@ def check_signed_sqlite(guest: Guest, label: str) -> None:
     elif verify_lines != allowed_config:
         raise AssertionError(f"{label}: verify failed rc={rc} out={out!r}")
 
-    rc, out, _ = guest.run_cmd("ospkg list")
+    rc, out, _ = guest.run_cmd("ospkg -q list")
     if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[installed\]", out):
         raise AssertionError(f"{label}: list (installed) rc={rc} out={out!r}")
 
@@ -1468,7 +1468,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
                 "signed_channel/stable-current",
             )
 
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if (
                 rc != 0
                 or "updated signed index" not in out
@@ -1514,13 +1514,13 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
                     f"got={hashes} expected={expected_hashes}"
                 )
 
-            rc, out, _ = g.run_cmd("ospkg list")
+            rc, out, _ = g.run_cmd("ospkg -q list")
             if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[available\]", out):
                 raise AssertionError(
                     f"signed_channel: list (available) rc={rc} out={out!r}"
                 )
 
-            rc, out, _ = g.run_cmd("ospkg install sqlite3")
+            rc, out, _ = g.run_cmd("ospkg -q install sqlite3")
             if (
                 rc != 0
                 or "installed sqlite3" not in out
@@ -1536,7 +1536,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
                 lambda: _host_verify(store, info, "stable", trust, policy),
                 "testing pointer served as stable",
             )
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 2 or "failed verification" not in out:
                 raise AssertionError(
                     f"signed_channel: testing-as-stable update rc={rc} out={out!r}"
@@ -1551,7 +1551,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
                 lambda: _host_verify(store, info, "stable", trust, policy),
                 "stable pointer signed by testing key",
             )
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 2 or "failed verification" not in out:
                 raise AssertionError(
                     f"signed_channel: forged stable update rc={rc} out={out!r}"
@@ -1569,7 +1569,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
                 raise AssertionError("sequence-3 rollback rehearsal changed release digest")
             seq3_pointer = stable_path.read_bytes()
 
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 0 or f"snapshot {snap_a}" not in out:
                 raise AssertionError(
                     f"signed_channel: seq3 update failed rc={rc} out={out!r}"
@@ -1586,7 +1586,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
             check_signed_sqlite(g, "signed_channel/after-seq3")
 
             stable_path.write_bytes(stable_initial)
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 2 or "sequence rollback" not in out:
                 raise AssertionError(
                     f"signed_channel: rollback pointer update rc={rc} out={out!r}"
@@ -1597,7 +1597,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
             check_signed_sqlite(g, "signed_channel/after-seq-rollback")
 
             stable_path.write_bytes(seq3_pointer)
-            rc, out, _ = g.run_cmd("ospkg remove sqlite3")
+            rc, out, _ = g.run_cmd("ospkg -q remove sqlite3")
             if rc != 0:
                 raise AssertionError(f"signed_channel: remove sqlite3 rc={rc} out={out!r}")
             rc, _, _ = g.run_cmd("test ! -e /bin/sqlite3")
@@ -1620,7 +1620,7 @@ def case_signed_channel_update_install(ctx: Ctx) -> None:
             server.stop()
             stopped = True
 
-            rc, out, _ = g.run_cmd("ospkg install sqlite3")
+            rc, out, _ = g.run_cmd("ospkg -q install sqlite3")
             if (
                 rc != 0
                 or "installed sqlite3" not in out
@@ -1743,7 +1743,7 @@ def case_signed_testing_rollback(ctx: Ctx) -> None:
                 "testing_rollback/testing-current",
             )
 
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 0 or f"snapshot {snap_b}" not in out:
                 raise AssertionError(
                     f"testing_rollback: testing update failed rc={rc} out={out!r}"
@@ -1769,7 +1769,7 @@ def case_signed_testing_rollback(ctx: Ctx) -> None:
             if promote3["release_sha256"] != release_sha_a:
                 raise AssertionError("testing_rollback: promotion changed release digest")
 
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 0 or f"snapshot {snap_a}" not in out:
                 raise AssertionError(
                     f"testing_rollback: seq3 update failed rc={rc} out={out!r}"
@@ -1788,7 +1788,7 @@ def case_signed_testing_rollback(ctx: Ctx) -> None:
             testing_path = _channel_current_path(store, info, "testing")
             seq3_pointer = testing_path.read_bytes()
             testing_path.write_bytes(testing_initial)
-            rc, out, _ = g.run_cmd("ospkg update")
+            rc, out, _ = g.run_cmd("ospkg -q update")
             if rc != 2 or "sequence rollback" not in out:
                 raise AssertionError(
                     f"testing_rollback: rollback pointer update rc={rc} out={out!r}"

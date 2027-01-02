@@ -41,6 +41,7 @@ OSPKG_LDFLAGS := \
 
 OSPKG_SRCS := \
 	ospkg_util.c \
+	ospkg_progress.c \
 	ospkg_index.c \
 	ospkg_pkg.c \
 	ospkg_codec.c \

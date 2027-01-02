@@ -416,6 +416,7 @@ static bool backup_marker_matches(const char *prev_dir, const char *txn_id)
 
 static int do_abort_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
 {
+    ospkg_progress_stage("aborting transaction");
     /* If BACKUP crashed mid-swap, discard the incomplete new snapshot and
      * restore the previous one. Never remove a snapshot owned by another txn. */
     char prev_dir[OSPKG_MAX_PATH], old_dir[OSPKG_MAX_PATH], tmp_dir[OSPKG_MAX_PATH];
@@ -446,13 +447,16 @@ static int do_abort_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
 
     /* NOTE: NEVER delete cache/INDEX.txt */
     if (ospkg_txn_remove(ctx) != 0) {
+        ospkg_progress_clear();
         return OSPKG_ERR_RECOVER;
     }
+    ospkg_progress_clear();
     return OSPKG_OK;
 }
 
 static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
 {
+    ospkg_progress_stage("cleaning up transaction");
     ospkg_maybe_fail("CLEANUP_MID");
 
     char stage_dir[OSPKG_MAX_PATH];
@@ -495,8 +499,10 @@ static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
     }
 
     if (ospkg_txn_remove(ctx) != 0) {
+        ospkg_progress_clear();
         return OSPKG_ERR_RECOVER;
     }
+    ospkg_progress_clear();
     return OSPKG_OK;
 }
 
@@ -687,7 +693,7 @@ static int prevalidate_rollback(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
     return OSPKG_OK;
 }
 
-static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
+static int do_rollback_apply_inner(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 {
     bool is_boot = (txn->type == OSPKG_TYPE_KERNEL || txn->type == OSPKG_TYPE_BOOT);
 
@@ -949,7 +955,15 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
     return do_cleanup(ctx, txn);
 }
 
-static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
+static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
+{
+    ospkg_progress_stage("rolling back %s", txn->name);
+    int rc = do_rollback_apply_inner(ctx, txn);
+    ospkg_progress_clear();
+    return rc;
+}
+
+static int do_finish_commit_inner(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 {
     if (txn->state == OSPKG_STATE_COMMIT) {
         if (txn->post_commit_links) {
@@ -983,6 +997,14 @@ static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
         }
     }
     return do_cleanup(ctx, txn);
+}
+
+static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
+{
+    ospkg_progress_stage("finalizing %s", txn->name);
+    int rc = do_finish_commit_inner(ctx, txn);
+    ospkg_progress_clear();
+    return rc;
 }
 
 int ospkg_recover(const ospkg_ctx_t *ctx)
@@ -1358,7 +1380,9 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
             (void)do_abort_cleanup(ctx, &txn);
             return OSPKG_ERR_IO;
         }
+        ospkg_progress_download_begin("downloading %s", entry->size, entry->name);
         rc = ospkg_fetch_url(url, pkg_path, entry->size);
+        ospkg_progress_clear();
         if (rc != OSPKG_OK) {
             fprintf(stderr, "ospkg: download failed for %s (%s)\n", entry->name, url);
             (void)do_abort_cleanup(ctx, &txn);
@@ -1390,8 +1414,10 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     ospkg_pkginfo_t info;
     ospkg_file_list_t new_files;
     uint64_t unpacked_bytes = 0;
+    ospkg_progress_stage("staging %s", entry->name);
     rc = ospkg_verify_and_stage_pkg(ctx, pkg_path, entry, stage_dir,
                                     &info, &new_files, &unpacked_bytes);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         (void)do_abort_cleanup(ctx, &txn);
         return rc;
@@ -1522,8 +1548,11 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     memset(&backup_manifest, 0, sizeof(backup_manifest));
     int backup_fail_rc = OSPKG_ERR_IO;
     int commit_fail_rc = OSPKG_ERR_IO;
+    char pkg_progress_label[96];
+    snprintf(pkg_progress_label, sizeof(pkg_progress_label), "backing up %s", entry->name);
 
     for (size_t i = 0; i < new_files.count; i++) {
+        ospkg_progress_work(pkg_progress_label, i + 1, new_files.count);
         const ospkg_file_entry_t *fe = &new_files.entries[i];
         char dst[OSPKG_MAX_PATH];
         if (ospkg_join_root(ctx, fe->path, dst, sizeof(dst)) != 0) {
@@ -1803,8 +1832,14 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     }
 
     bool is_libc = (strcmp(entry->name, "libc") == 0);
+    char commit_label[96];
+    snprintf(commit_label, sizeof(commit_label), "installing %s", entry->name);
+    size_t commit_total = new_files.count * (is_libc ? 2u : 1u);
+    size_t commit_done = 0;
     for (int pass = 0; pass < (is_libc ? 2 : 1); pass++) {
         for (size_t i = 0; i < new_files.count; i++) {
+            commit_done++;
+            ospkg_progress_work(commit_label, commit_done, commit_total);
             const ospkg_file_entry_t *fe = &new_files.entries[i];
             bool is_ld = (strcmp(fe->path, "/lib/ld.so") == 0);
             if (is_libc && ((pass == 0 && !is_ld) || (pass == 1 && is_ld))) {
@@ -1857,6 +1892,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
                         if (atomic_install_ext2_file(src, hint, fe->mode) != 0) {
                             goto commit_fail;
                         }
+                        ospkg_progress_clear();
                         printf("ospkg: %s modified locally; new config saved as %s.ospkg.new\n",
                                fe->path, fe->path);
                         continue;
@@ -1877,6 +1913,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
     }
 
+    ospkg_progress_clear();
     if (is_libc) {
         ospkg_sync_all();
     }
@@ -1981,6 +2018,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     return do_finish_commit(ctx, &txn);
 
 backup_fail:
+    ospkg_progress_clear();
     ospkg_file_list_free(&added_list);
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
@@ -1991,6 +2029,7 @@ backup_fail:
     return backup_fail_rc;
 
 commit_fail:
+    ospkg_progress_clear();
     ospkg_file_list_free(&added_list);
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
@@ -3071,6 +3110,7 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
         return OSPKG_ERR_IO;
     }
     int rc = ospkg_fetch_url(url, pkg_path, entry->size);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: download failed for %s (%s)\\n", entry->name, url);
         return rc;
@@ -3111,11 +3151,16 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
     size_t verified = 0;
     for (size_t i = 0; i < plan_count; i++) {
         char *p = paths + i * OSPKG_MAX_PATH;
+        ospkg_progress_download_begin("downloading %s", plan[i]->size, plan[i]->name);
         rc = ospkg_prepare_archive_path(ctx, repo_url, plan[i], ctx->dry_run,
                                         p, OSPKG_MAX_PATH);
+        ospkg_progress_clear();
         if (rc != OSPKG_OK) break;
+        ospkg_progress_stage("verifying %s (%zu/%zu)", plan[i]->name,
+                             i + 1, plan_count);
         rc = ospkg_verify_and_scan_pkg(ctx, p, plan[i], false, NULL,
                                        &infos[i], &fls[i], NULL);
+        ospkg_progress_clear();
         if (rc != OSPKG_OK) break;
         verified++;
     }
@@ -3189,6 +3234,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
             char *p = paths + idx * OSPKG_MAX_PATH;
             rc = apply_package_internal(ctx, repo_url, e, db, op, disp, p);
             if (rc != OSPKG_OK) {
+                ospkg_progress_clear();
                 fprintf(stderr, "ospkg: failed on '%s' (%zu/%zu committed before failure)\n",
                         e->name, k, plan_count);
                 break;
@@ -3526,7 +3572,11 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
         rc = OSPKG_ERR_IO;
         goto remove_done;
     }
+    char remove_progress_label[96];
+    snprintf(remove_progress_label, sizeof(remove_progress_label),
+             "backing up %s", name);
     for (size_t i = 0; i < delete_fl.count; i++) {
+        ospkg_progress_work(remove_progress_label, i + 1, delete_fl.count);
         char dst[OSPKG_MAX_PATH];
         if (ospkg_join_root(ctx, delete_fl.entries[i].path, dst, sizeof(dst)) != 0) {
             (void)do_abort_cleanup(ctx, &txn);
@@ -3569,7 +3619,10 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
         rc = (rc == OSPKG_OK) ? OSPKG_ERR_IO : OSPKG_ERR_RECOVER;
         goto remove_done;
     }
+    snprintf(remove_progress_label, sizeof(remove_progress_label),
+             "removing %s", name);
     for (size_t i = 0; i < delete_fl.count; i++) {
+        ospkg_progress_work(remove_progress_label, i + 1, delete_fl.count);
         char dst[OSPKG_MAX_PATH];
         if (ospkg_join_root(ctx, delete_fl.entries[i].path, dst, sizeof(dst)) != 0) {
             rc = OSPKG_ERR_IO;
@@ -3631,6 +3684,7 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
     rc = do_finish_commit(ctx, &txn);
 
 remove_done:
+    ospkg_progress_clear();
     ospkg_file_list_free(&delete_fl);
     ospkg_file_list_free(&residue_fl);
     ospkg_file_list_free(&backup_manifest);

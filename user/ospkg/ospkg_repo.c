@@ -379,7 +379,9 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
         rc = OSPKG_ERR_IO;
         goto cleanup;
     }
+    ospkg_progress_download_begin("fetching channel pointer", 0);
     rc = fetch_file_mem(urlbuf, tmp_cur, OSPKG_SIGNED_CURRENT_MAX_BYTES, &cur_buf, &cur_len);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch signed channel pointer\n");
         goto cleanup;
@@ -412,7 +414,9 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
         rc = OSPKG_ERR_IO;
         goto cleanup;
     }
+    ospkg_progress_download_begin("fetching release metadata", 0);
     rc = fetch_file_mem(urlbuf, tmp_rel, OSPKG_SIGNED_RELEASE_MAX_BYTES, &rel_buf, &rel_len);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch release.json\n");
         goto cleanup;
@@ -431,7 +435,9 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
         rc = OSPKG_ERR_IO;
         goto cleanup;
     }
+    ospkg_progress_download_begin("fetching release signature", 0);
     rc = fetch_file_mem(urlbuf, tmp_sig, OSPKG_SIGNED_SIG_MAX_BYTES, &sig_buf, &sig_len);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch release.sig\n");
         goto cleanup;
@@ -448,7 +454,9 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
         rc = OSPKG_ERR_IO;
         goto cleanup;
     }
+    ospkg_progress_download_begin("fetching signed index", 0);
     rc = fetch_file_mem(urlbuf, tmp_idx, OSPKG_INDEX_MAX_BYTES, &idx_buf, &idx_len);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch INDEX.v2\n");
         goto cleanup;
@@ -546,6 +554,7 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     rc = OSPKG_OK;
 
 cleanup:
+    ospkg_progress_clear();
     if (!state_written) {
         if (gen_tmp[0]) (void)ospkg_rm_rf(gen_tmp);
         if (gen_created && gen_final[0]) {
@@ -691,7 +700,9 @@ int ospkg_fetch_dev_index(const ospkg_ctx_t *ctx, ospkg_index_t *out)
     }
     char *buf = NULL;
     size_t len = 0;
+    ospkg_progress_stage("fetching dev-repo index");
     int rc = ospkg_fetch_url_mem(url, OSPKG_INDEX_MAX_BYTES, &buf, &len);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch dev-repo index %s\n", url);
         return rc;

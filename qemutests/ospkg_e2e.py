@@ -455,12 +455,12 @@ def run_e2e(args) -> int:
                 step_id="net_wait",
                 timeout=45.0,
             )
-            rc, out = s1.exec_cmd("ospkg update", step_id="upd1", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q update", step_id="upd1", timeout=45.0)
             assert rc == 0, f"ospkg update failed (rc={rc}):\n{out}"
-            rc, out = s1.exec_cmd("ospkg list", step_id="list1", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q list", step_id="list1", timeout=45.0)
             assert rc == 0 and "demo" in out and "cfg" in out, f"Expected demo and cfg in list:\n{out}"
 
-            rc, out = s1.exec_cmd("ospkg install demo && ospkg install cfg", step_id="inst1", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q install demo && ospkg -q install cfg", step_id="inst1", timeout=45.0)
             assert rc == 0, f"ospkg install failed (rc={rc}):\n{out}"
 
             rc, out = s1.exec_cmd(
@@ -505,21 +505,21 @@ def run_e2e(args) -> int:
                 ]
             )
 
-            rc, out = s1.exec_cmd("echo user=custom > /etc/cfg.conf && ospkg update", step_id="upd2", timeout=45.0)
+            rc, out = s1.exec_cmd("echo user=custom > /etc/cfg.conf && ospkg -q update", step_id="upd2", timeout=45.0)
             assert rc == 0, f"ospkg update v2 failed (rc={rc}):\n{out}"
 
             # 3. Failpoint injection at COMMIT_MID -> exit 99 -> ospkg recover -> v1 restored
-            rc, out = s1.exec_cmd("OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg upgrade demo", step_id="fail_commit", timeout=45.0)
+            rc, out = s1.exec_cmd("OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg -q upgrade demo", step_id="fail_commit", timeout=45.0)
             assert rc == 99, f"Expected exit 99 on COMMIT_MID failpoint (rc={rc}):\n{out}"
 
-            rc, out = s1.exec_cmd("ospkg recover", step_id="recov1", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q recover", step_id="recov1", timeout=45.0)
             assert rc == 0, f"ospkg recover failed (rc={rc}):\n{out}"
             rc, out = s1.exec_cmd("cat /usr/share/demo/ver.txt", step_id="chk_recov", timeout=45.0)
             assert "demo-v1" in out, f"Expected demo-v1 after recover:\n{out}"
             print("[ospkg-e2e] PASS: COMMIT_MID failpoint (exit 99) + ospkg recover -> v1")
 
             # 4. Full ospkg upgrade -> demo v2 (orphan gone), cfg local edit preserved + .ospkg.new
-            rc, out = s1.exec_cmd("ospkg upgrade", step_id="upg", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q upgrade", step_id="upg", timeout=45.0)
             assert rc == 0, f"ospkg upgrade failed (rc={rc}):\n{out}"
 
             rc, out = s1.exec_cmd(
@@ -536,14 +536,14 @@ def run_e2e(args) -> int:
             print("[ospkg-e2e] PASS: upgrade v2 + orphan cleanup + config .ospkg.new protection")
 
             # 5. Rollback demo v2 -> v1
-            rc, out = s1.exec_cmd("ospkg rollback demo", step_id="rb", timeout=45.0)
+            rc, out = s1.exec_cmd("ospkg -q rollback demo", step_id="rb", timeout=45.0)
             assert rc == 0, f"ospkg rollback failed (rc={rc}):\n{out}"
             rc, out = s1.exec_cmd("cat /usr/share/demo/ver.txt", step_id="chk_rb", timeout=45.0)
             assert "demo-v1" in out, f"Expected demo-v1 after rollback:\n{out}"
             print("[ospkg-e2e] PASS: ospkg rollback demo -> v1")
 
             # 6. Kernel package install on FAT32 ESP -> /boot/KERNEL.{ELF,BIN} + /boot/KERNEL.BAK + reboot_pending
-            rc, out = s1.exec_cmd(f"ospkg install {kernel_pkg_name}", step_id="kern", timeout=45.0)
+            rc, out = s1.exec_cmd(f"ospkg -q install {kernel_pkg_name}", step_id="kern", timeout=45.0)
             assert rc == 0, f"ospkg install {kernel_pkg_name} failed (rc={rc}):\n{out}"
             rc, out = s1.exec_cmd(
                 "test -f /boot/KERNEL.BAK && echo BAK_OK; "
@@ -580,7 +580,7 @@ def run_e2e(args) -> int:
             assert boot_id_2 != boot_id_1, f"boot_id did not change across reboot: {boot_id_2}"
             print(f"[ospkg-e2e] PASS: /proc/boot_id (boot 2) = {boot_id_2} (!= boot 1)")
 
-            rc, out = s2.exec_cmd("ospkg recover", step_id="recov2", timeout=45.0)
+            rc, out = s2.exec_cmd("ospkg -q recover", step_id="recov2", timeout=45.0)
             assert rc == 0, f"ospkg recover after reboot failed (rc={rc}):\n{out}"
             rc, out = s2.exec_cmd("test ! -e /var/lib/pkg/state/reboot_pending && echo RP_CLEARED", step_id="chk_rp", timeout=45.0)
             assert "RP_CLEARED" in out, f"Expected reboot_pending cleared after reboot:\n{out}"

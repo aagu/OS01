@@ -8,7 +8,9 @@
 static void print_usage(void)
 {
     fprintf(stderr,
-            "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] <command> [args]\n"
+            "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] [-q|--quiet] <command> [args]\n"
+            "Options:\n"
+            "  -q, --quiet          Disable progress output (auto-off when stderr is not a TTY)\n"
             "Commands:\n"
             "  sync-time            Calibrate system clock via SNTP / HTTP Date\n"
             "  update               Sync remote INDEX.txt\n"
@@ -48,7 +50,9 @@ static int cmd_update(const ospkg_ctx_t *ctx)
     if (ctx->dev_repo_mode) {
         ospkg_maybe_sync_clock_for_url(ctx, ctx->dev_repo_url);
         ospkg_index_t didx;
+        ospkg_progress_stage("fetching dev-repo index");
         int rc = ospkg_fetch_dev_index(ctx, &didx);
+        ospkg_progress_clear();
         if (rc != OSPKG_OK) {
             return rc;
         }
@@ -107,7 +111,9 @@ static int cmd_update(const ospkg_ctx_t *ctx)
         return OSPKG_ERR_IO;
     }
 
+    ospkg_progress_download_begin("fetching INDEX.txt", 0);
     int rc = ospkg_fetch_url(url, tmp_idx, OSPKG_INDEX_MAX_BYTES);
+    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
         fprintf(stderr, "ospkg: failed to fetch %s\n", url);
         return rc;
@@ -621,8 +627,9 @@ static int cmd_rollback_dry(const ospkg_ctx_t *ctx, const char *name)
     return OSPKG_OK;
 }
 
-int ospkg_main(int argc, char **argv)
+static int ospkg_main_impl(int argc, char **argv)
 {
+    ospkg_progress_init(true);
     const char *root_opt = NULL;
     const char *platform_opt = NULL;
     const char *repo_conf_opt = NULL;
@@ -630,6 +637,7 @@ int ospkg_main(int argc, char **argv)
     bool allow_downgrade = false;
     bool dry_run = false;
     bool no_time_sync = false;
+    bool quiet = false;
     const char *ntp_server = NULL;
     const char *dev_repo = NULL;
 #ifdef OSPKG_TEST_LOCAL_REPO
@@ -665,6 +673,8 @@ int ospkg_main(int argc, char **argv)
             dry_run = true;
         } else if (strcmp(argv[i], "--no-time-sync") == 0) {
             no_time_sync = true;
+        } else if (strcmp(argv[i], "-q") == 0 || strcmp(argv[i], "--quiet") == 0) {
+            quiet = true;
         } else if (strcmp(argv[i], "--ntp-server") == 0) {
             if (i + 1 >= argc) {
                 print_usage();
@@ -702,6 +712,8 @@ int ospkg_main(int argc, char **argv)
         print_usage();
         return OSPKG_ERR_IO;
     }
+
+    ospkg_progress_init(quiet);
 
     ospkg_ctx_t ctx;
     ospkg_ctx_init(&ctx, root_opt);
@@ -937,6 +949,13 @@ int ospkg_main(int argc, char **argv)
     }
 
     ospkg_lock_release(&lk);
+    return rc;
+}
+
+int ospkg_main(int argc, char **argv)
+{
+    int rc = ospkg_main_impl(argc, argv);
+    ospkg_progress_clear();
     return rc;
 }
 

@@ -173,9 +173,9 @@ def run_e2e(args: argparse.Namespace) -> dict[str, Any]:
                 "for i in $(seq 1 30); do ip addr 2>/dev/null | grep -q '10.0.2.' && break; sleep 1; done; ip addr",
                 45.0,
             ),
-            ("ospkg-update", "ospkg update", 120.0),
-            ("ospkg-info", f"ospkg info {args.package}", 60.0),
-            ("ospkg-install", f"ospkg install {args.package}", 180.0),
+            ("ospkg-update", "ospkg -q update", 120.0),
+            ("ospkg-info", f"ospkg -q info {args.package}", 60.0),
+            ("ospkg-install", f"ospkg -q install {args.package}", 180.0),
             ("ospkg-check-pkg", f"{args.package} --version || true", 30.0),
         ]
         for idx, (label, cmd, cmd_timeout) in enumerate(commands):

@@ -332,6 +332,19 @@ void ospkg_maybe_fail(const char *failpoint);
 int  ospkg_write_symlink_atomic(const char *path, const char *target);
 int  ospkg_lock_probe_readonly(const ospkg_ctx_t *ctx);
 
+/* ---- ospkg_progress.c ---- */
+void ospkg_progress_init(bool quiet);
+bool ospkg_progress_enabled(void);
+void ospkg_progress_clear(void);
+void ospkg_progress_stage(const char *fmt, ...);
+void ospkg_progress_download_begin(const char *fmt, uint64_t total, ...);
+void ospkg_progress_download_update(uint64_t received);
+void ospkg_progress_work(const char *label, size_t done, size_t total);
+#ifdef OS01_HOST_TEST
+void ospkg_progress_test_force(bool enabled);
+void ospkg_progress_test_clear_force(void);
+#endif
+
 /* ---- ospkg_index.c ---- */
 bool ospkg_validate_name(const char *s);
 bool ospkg_validate_sha256(const char *s);

@@ -412,7 +412,7 @@ static int run_ospkg_recover_sync(void)
         return -1;
     }
     if (pid == 0) {
-        char *argv[] = { "/bin/ospkg", "recover", NULL };
+        char *argv[] = { "/bin/ospkg", "-q", "recover", NULL };
         char *envp[] = { "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL };
         execve("/bin/ospkg", argv, envp);
         printf("init: exec /bin/ospkg failed (errno=%d)\n", errno);

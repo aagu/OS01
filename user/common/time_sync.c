@@ -21,6 +21,22 @@
 #define HTTP_TIMEOUT_MS      5000
 #define HTTP_HEADER_BUF_MAX  4096U
 
+static time_sync_progress_fn g_progress_fn = NULL;
+static void *g_progress_arg = NULL;
+
+void time_sync_set_progress_callback(time_sync_progress_fn fn, void *arg)
+{
+    g_progress_fn = fn;
+    g_progress_arg = arg;
+}
+
+static void notify_progress(const char *stage)
+{
+    if (g_progress_fn) {
+        g_progress_fn(stage, g_progress_arg);
+    }
+}
+
 static const char *const k_default_ntp_servers[] = {
     "time.google.com",
     "time.cloudflare.com",
@@ -591,6 +607,7 @@ int time_sync_now(const char *ntp_override,
     bool synced = false;
 
     /* Tier 1: SNTP v4 (UDP/123) */
+    notify_progress("SNTP");
     if (selected_ntp) {
         if (sntp_query_server(selected_ntp, SNTP_TIMEOUT_MS, &epoch) == 0) {
             source_label = selected_ntp;
@@ -608,6 +625,7 @@ int time_sync_now(const char *ntp_override,
 
     /* Tier 2: Plaintext HTTP/1.0 HEAD Date: fallback */
     if (!synced) {
+        notify_progress("HTTP Date");
         if (selected_http) {
             if (http_date_query_url(selected_http, &epoch) == 0) {
                 source_label = selected_http;
@@ -624,6 +642,7 @@ int time_sync_now(const char *ntp_override,
         }
     }
 
+    notify_progress(NULL);
     if (!synced) {
         if (!quiet) {
             fprintf(stderr, "sync-time: clock sync failed (SNTP and HTTP Date unreachable)\n");

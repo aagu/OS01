@@ -373,6 +373,7 @@ int main(int argc, char **argv)
             char *upd_argv[16];
             size_t ui = 0;
             upd_argv[ui++] = "/bin/ospkg";
+            upd_argv[ui++] = "-q";
             upd_argv[ui++] = "--root";
             upd_argv[ui++] = mnt_root;
             if (platform_opt) {
@@ -391,6 +392,7 @@ int main(int argc, char **argv)
         char *inst_argv[96];
         size_t ii = 0;
         inst_argv[ii++] = "/bin/ospkg";
+        inst_argv[ii++] = "-q";
         inst_argv[ii++] = "--root";
         inst_argv[ii++] = mnt_root;
         if (platform_opt) {
@@ -434,7 +436,7 @@ int main(int argc, char **argv)
     printf("os01-install: [6/6] verifying installed system...\n");
     {
         char *ver_argv[] = {
-            "/bin/ospkg", "--root", mnt_root, "verify", NULL
+            "/bin/ospkg", "-q", "--root", mnt_root, "verify", NULL
         };
         if (run_cmd(ver_argv) != 0) goto cleanup;
     }
