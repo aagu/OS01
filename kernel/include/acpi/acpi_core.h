@@ -45,12 +45,14 @@ uint64_t arch_acpi_get_rsdp(void);
 void    *arch_acpi_map(uint64_t phys_addr, size_t len);
 void     arch_acpi_unmap(void *virt_addr, size_t len);
 
-int arch_acpi_io_read8(uint16_t port, uint8_t *out);
-int arch_acpi_io_read16(uint16_t port, uint16_t *out);
-int arch_acpi_io_read32(uint16_t port, uint32_t *out);
-int arch_acpi_io_write8(uint16_t port, uint8_t value);
-int arch_acpi_io_write16(uint16_t port, uint16_t value);
-int arch_acpi_io_write32(uint16_t port, uint32_t value);
+/*
+ * ABS-S19: unified legacy I/O port access, width-parameterized (1/2/4 bytes)
+ * instead of six per-width arch symbols. x86_64 provides strong
+ * implementations in acpi_arch.c; architectures without a port space keep
+ * the neutral -ENOTSUP weak defaults in kernel/acpi/uacpi_osal.c.
+ */
+int arch_acpi_io_read(uint16_t port, uint32_t width, uint32_t *out);
+int arch_acpi_io_write(uint16_t port, uint32_t width, uint32_t value);
 
 int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
                           void *slot, void **out_handle);

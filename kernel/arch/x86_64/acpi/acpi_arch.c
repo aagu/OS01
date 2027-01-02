@@ -1,5 +1,5 @@
 #include <acpi/acpi_core.h>
-#include <acpi/acpi_iova.h>
+#include <acpi/acpi_map.h>
 #include <arch/spinlock.h>
 #include <arch/x86_64/boot.h>
 #include <arch/x86_64/mmu.h>
@@ -26,16 +26,12 @@
  */
 #define X86_ACPI_IOVA_BASE UINT64_C(0xffff807000000000)
 
-static bool       s_x86_iova_ready;
 static spinlock_T s_x86_acpi_pt_lock;
 
-static void x86_acpi_ensure_iova_init(void)
+/* Invoked once by the neutral ACPI map layer before the first page walk. */
+static void x86_acpi_arch_init(void)
 {
-    if (!s_x86_iova_ready) {
-        spin_init(&s_x86_acpi_pt_lock);
-        acpi_iova_init(X86_ACPI_IOVA_BASE);
-        s_x86_iova_ready = true;
-    }
+    spin_init(&s_x86_acpi_pt_lock);
 }
 
 static int x86_acpi_map_4k(uint64_t pa, uint64_t va, uint64_t pte_flags)
@@ -112,6 +108,39 @@ out:
     spin_unlock_irqrestore(&s_x86_acpi_pt_lock, irq_flags);
 }
 
+/*
+ * ACPI tables and AML opregions may sit in device memory, so every window
+ * page is unconditionally uncacheable regardless of the physical range.
+ */
+static uint64_t x86_acpi_pte_flags_for_range(uint64_t phys_base,
+                                             size_t   num_pages)
+{
+    (void)phys_base;
+    (void)num_pages;
+    return PAGE_KERNEL_PTE | PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH;
+}
+
+static void x86_acpi_post_unmap_sync(void)
+{
+    if (num_cpus > 1)
+        tlb_shootdown();
+}
+
+/*
+ * DUP-23: x86_64 has no arch_vmm_map_4k_new() equivalent (that 4 KiB
+ * semantic API is aarch64-only), so the hand-written walkers above stay as
+ * the single-page callbacks and the shared align/alloc/rollback/free
+ * orchestration comes from kernel/acpi/acpi_map.c.
+ */
+static const acpi_map_ops_t s_x86_acpi_map_ops = {
+    .iova_base           = X86_ACPI_IOVA_BASE,
+    .arch_init           = x86_acpi_arch_init,
+    .pte_flags_for_range = x86_acpi_pte_flags_for_range,
+    .map_page            = x86_acpi_map_4k,
+    .unmap_page          = x86_acpi_unmap_4k,
+    .post_unmap_sync     = x86_acpi_post_unmap_sync,
+};
+
 uint64_t arch_acpi_get_rsdp(void)
 {
     return arch_boot_rsdp;
@@ -119,106 +148,57 @@ uint64_t arch_acpi_get_rsdp(void)
 
 void *arch_acpi_map(uint64_t phys_addr, size_t len)
 {
-    uint64_t phys_base = 0;
-    size_t off = 0;
-    size_t num_pages = 0;
-
     if (!kernel_map)
         return UACPI_MAP_FAILED;
-
-    if (!acpi_iova_align_range(phys_addr, len, &phys_base, &off, &num_pages))
-        return UACPI_MAP_FAILED;
-
-    x86_acpi_ensure_iova_init();
-
-    uint64_t va_base = acpi_iova_alloc_pages(num_pages);
-    if (va_base == 0u)
-        return UACPI_MAP_FAILED;
-
-    uint64_t pte_flags = PAGE_KERNEL_PTE | PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH;
-    for (size_t i = 0; i < num_pages; i++) {
-        uint64_t pa = phys_base + (uint64_t)i * ACPI_IOVA_PAGE_SIZE;
-        uint64_t va = va_base + (uint64_t)i * ACPI_IOVA_PAGE_SIZE;
-        if (x86_acpi_map_4k(pa, va, pte_flags) != 0) {
-            for (size_t j = 0; j < i; j++) {
-                uint64_t undo_va = va_base + (uint64_t)j * ACPI_IOVA_PAGE_SIZE;
-                x86_acpi_unmap_4k(undo_va);
-            }
-            (void)acpi_iova_free_pages(va_base, num_pages);
-            return UACPI_MAP_FAILED;
-        }
-    }
-
-    return (void *)(uintptr_t)(va_base + (uint64_t)off);
+    return acpi_map_range(&s_x86_acpi_map_ops, phys_addr, len);
 }
 
 void arch_acpi_unmap(void *virt_addr, size_t len)
 {
-    if (!virt_addr || virt_addr == UACPI_MAP_FAILED || len == 0 || !kernel_map)
+    if (!kernel_map)
         return;
+    acpi_unmap_range(&s_x86_acpi_map_ops, virt_addr, len);
+}
 
-    uint64_t va_base = 0;
-    size_t off = 0;
-    size_t num_pages = 0;
-
-    if (!acpi_iova_align_range((uint64_t)(uintptr_t)virt_addr, len,
-                               &va_base, &off, &num_pages))
-        return;
-
-    if (!acpi_iova_contains(va_base, num_pages))
-        return;
-
-    for (size_t i = 0; i < num_pages; i++) {
-        uint64_t va = va_base + (uint64_t)i * ACPI_IOVA_PAGE_SIZE;
-        x86_acpi_unmap_4k(va);
+/*
+ * ABS-S19: strong overrides of the unified width-parameterized port-space
+ * entry points (width is 1/2/4 bytes); other architectures keep the neutral
+ * -ENOTSUP weak defaults in kernel/acpi/uacpi_osal.c.
+ */
+int arch_acpi_io_read(uint16_t port, uint32_t width, uint32_t *out)
+{
+    if (!out)
+        return -EINVAL;
+    switch (width) {
+    case 1:
+        *out = arch_inb(port);
+        return 0;
+    case 2:
+        *out = arch_inw(port);
+        return 0;
+    case 4:
+        *out = arch_ind(port);
+        return 0;
+    default:
+        return -EINVAL;
     }
-
-    if (num_cpus > 1)
-        tlb_shootdown();
-
-    (void)acpi_iova_free_pages(va_base, num_pages);
 }
 
-int arch_acpi_io_read8(uint16_t port, uint8_t *out)
+int arch_acpi_io_write(uint16_t port, uint32_t width, uint32_t value)
 {
-    if (!out)
+    switch (width) {
+    case 1:
+        arch_outb(port, (uint8_t)value);
+        return 0;
+    case 2:
+        arch_outw(port, (uint16_t)value);
+        return 0;
+    case 4:
+        arch_outd(port, value);
+        return 0;
+    default:
         return -EINVAL;
-    *out = arch_inb(port);
-    return 0;
-}
-
-int arch_acpi_io_read16(uint16_t port, uint16_t *out)
-{
-    if (!out)
-        return -EINVAL;
-    *out = arch_inw(port);
-    return 0;
-}
-
-int arch_acpi_io_read32(uint16_t port, uint32_t *out)
-{
-    if (!out)
-        return -EINVAL;
-    *out = arch_ind(port);
-    return 0;
-}
-
-int arch_acpi_io_write8(uint16_t port, uint8_t value)
-{
-    arch_outb(port, value);
-    return 0;
-}
-
-int arch_acpi_io_write16(uint16_t port, uint16_t value)
-{
-    arch_outw(port, value);
-    return 0;
-}
-
-int arch_acpi_io_write32(uint16_t port, uint32_t value)
-{
-    arch_outd(port, value);
-    return 0;
+    }
 }
 
 /*

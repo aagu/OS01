@@ -282,6 +282,50 @@ static bool osal_io_resolve_port(uacpi_handle handle, uacpi_size offset,
     return true;
 }
 
+/*
+ * ABS-S19: legacy port I/O exists only on x86_64, so the OSL dispatches
+ * through these two width-parameterized entry points instead of forcing
+ * every architecture to export six per-width symbols. The weak defaults
+ * return -ENOTSUP; x86_64/acpi/acpi_arch.c overrides them with strong
+ * inb/out-based implementations, and aarch64 keeps the defaults.
+ */
+__attribute__((weak)) int arch_acpi_io_read(uint16_t port, uint32_t width,
+                                            uint32_t *out)
+{
+    (void)port;
+    (void)width;
+    (void)out;
+    return -ENOTSUP;
+}
+
+__attribute__((weak)) int arch_acpi_io_write(uint16_t port, uint32_t width,
+                                             uint32_t value)
+{
+    (void)port;
+    (void)width;
+    (void)value;
+    return -ENOTSUP;
+}
+
+static uacpi_status osal_io_read(uacpi_handle handle, uacpi_size offset,
+                                 size_t width, uint32_t *out_value)
+{
+    uint16_t port = 0;
+    if (!out_value || !osal_io_resolve_port(handle, offset, width, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(
+        arch_acpi_io_read(port, (uint32_t)width, out_value));
+}
+
+static uacpi_status osal_io_write(uacpi_handle handle, uacpi_size offset,
+                                  size_t width, uint32_t value)
+{
+    uint16_t port = 0;
+    if (!osal_io_resolve_port(handle, offset, width, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_write(port, (uint32_t)width, value));
+}
+
 uacpi_status uacpi_kernel_io_map(uacpi_io_addr base, uacpi_size len,
                                  uacpi_handle *out_handle)
 {
@@ -311,55 +355,45 @@ void uacpi_kernel_io_unmap(uacpi_handle handle)
 uacpi_status uacpi_kernel_io_read8(uacpi_handle handle, uacpi_size offset,
                                    uacpi_u8 *out_value)
 {
-    uint16_t port = 0;
-    if (!out_value || !osal_io_resolve_port(handle, offset, 1, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_read8(port, out_value));
+    uint32_t value = 0;
+    uacpi_status st = osal_io_read(handle, offset, 1, &value);
+    if (st == UACPI_STATUS_OK)
+        *out_value = (uacpi_u8)value;
+    return st;
 }
 
 uacpi_status uacpi_kernel_io_read16(uacpi_handle handle, uacpi_size offset,
                                     uacpi_u16 *out_value)
 {
-    uint16_t port = 0;
-    if (!out_value || !osal_io_resolve_port(handle, offset, 2, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_read16(port, out_value));
+    uint32_t value = 0;
+    uacpi_status st = osal_io_read(handle, offset, 2, &value);
+    if (st == UACPI_STATUS_OK)
+        *out_value = (uacpi_u16)value;
+    return st;
 }
 
 uacpi_status uacpi_kernel_io_read32(uacpi_handle handle, uacpi_size offset,
                                     uacpi_u32 *out_value)
 {
-    uint16_t port = 0;
-    if (!out_value || !osal_io_resolve_port(handle, offset, 4, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_read32(port, out_value));
+    return osal_io_read(handle, offset, 4, out_value);
 }
 
 uacpi_status uacpi_kernel_io_write8(uacpi_handle handle, uacpi_size offset,
                                     uacpi_u8 in_value)
 {
-    uint16_t port = 0;
-    if (!osal_io_resolve_port(handle, offset, 1, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_write8(port, in_value));
+    return osal_io_write(handle, offset, 1, in_value);
 }
 
 uacpi_status uacpi_kernel_io_write16(uacpi_handle handle, uacpi_size offset,
                                      uacpi_u16 in_value)
 {
-    uint16_t port = 0;
-    if (!osal_io_resolve_port(handle, offset, 2, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_write16(port, in_value));
+    return osal_io_write(handle, offset, 2, in_value);
 }
 
 uacpi_status uacpi_kernel_io_write32(uacpi_handle handle, uacpi_size offset,
                                      uacpi_u32 in_value)
 {
-    uint16_t port = 0;
-    if (!osal_io_resolve_port(handle, offset, 4, &port))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-    return errno_to_uacpi(arch_acpi_io_write32(port, in_value));
+    return osal_io_write(handle, offset, 4, in_value);
 }
 
 /* ── Time & delays ─────────────────────────────────────────── */
