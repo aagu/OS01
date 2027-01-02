@@ -225,7 +225,7 @@ def run_probe(args: argparse.Namespace) -> int:
                 ("BOOT2_LSBLK", "lsblk && printf '%s%s\\n' LSBLK_ OK"),
                 ("BOOT2_INITTAB", "test -f /etc/inittab.d/10-tty1.conf && printf '%s%s\\n' INITTAB_ OK"),
                 ("BOOT2_SH", "test -L /bin/sh && printf '%s%s\\n' SH_ OK"),
-                ("BOOT2_VERIFY", "ospkg verify && printf '%s%s\\n' VERIFY_ OK"),
+                ("BOOT2_VERIFY", "ospkg -q verify && printf '%s%s\\n' VERIFY_ OK"),
             ]
             outputs = []
             for marker, cmd in checks:

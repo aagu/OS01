@@ -11151,7 +11151,9 @@
         "test_dev_repo",
         "test_ospkg_time_sync",
         "test_essential_upgrade_rollback_and_fand_unprotect",
-        "test_ospkg_bootstrap_and_sync_system"
+        "test_ospkg_bootstrap_and_sync_system",
+        "test_ospkg_progress",
+        "test_ospkg_progress_cli"
       ],
       "source": "hosttests/cases/test_ospkg_suite.c",
       "subject": "ospkg",

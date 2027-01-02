@@ -28,6 +28,7 @@ OSPKG_HOST_CFLAGS := -std=gnu11 -Wall -Wextra -O2 -DOS01_HOST_TEST \
 
 OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_util.o \
+	$(TEST_BLD)/ospkg_progress.o \
 	$(TEST_BLD)/ospkg_index.o \
 	$(TEST_BLD)/ospkg_pkg.o \
 	$(TEST_BLD)/ospkg_codec.o \
@@ -46,6 +47,10 @@ $(OSPKG_TRUST_HEADER): $(OSPKG_TRUST_JSON) $(TESTS_DIR)/tools/pkg/trust_header.p
 	python3 $(TESTS_DIR)/tools/pkg/trust_header.py --trust $(OSPKG_TRUST_JSON) --output $@
 
 $(TEST_BLD)/ospkg_util.o: $(OSPKG_SRC_DIR)/ospkg_util.c $(OSPKG_SRC_DIR)/ospkg.h | $(OSPKG_HOST_PKG_STAMPS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/ospkg_progress.o: $(OSPKG_SRC_DIR)/ospkg_progress.c $(OSPKG_SRC_DIR)/ospkg.h | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 

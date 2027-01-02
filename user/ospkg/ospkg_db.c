@@ -1176,8 +1176,10 @@ int ospkg_sync_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
 
     int rc = OSPKG_OK;
 
+    ospkg_progress_stage("syncing system links");
     /* 1. Scan meta/<pkg>.applets for all installed packages */
     for (size_t i = 0; i < db->count; i++) {
+        ospkg_progress_work("syncing system links", i + 1, db->count);
         const char *pkg = db->entries[i].name;
         char rel[OSPKG_MAX_PATH], mp[OSPKG_MAX_PATH];
 
@@ -1341,6 +1343,7 @@ int ospkg_sync_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
     ospkg_file_list_free(&new_sys);
 
 done:
+    ospkg_progress_clear();
     free(sym_rows);
     sync_str_list_free(&old_managed);
     sync_str_list_free(&new_managed);

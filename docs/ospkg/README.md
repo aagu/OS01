@@ -24,6 +24,10 @@ ospkg verify
 | 清理不再需要的自动依赖 | `ospkg autoremove` |
 | 恢复未完成的事务 | `ospkg recover` |
 
+## 进度提示
+
+交互终端下，`ospkg update`、`install`、`upgrade`、`remove`、`rollback`、`recover`、`sync-time` 等耗时命令会在标准错误输出单行动态进度条。标准错误不是 TTY 时进度自动关闭；自动化脚本或 E2E 可用 `-q` / `--quiet` 显式关闭，保持原有的非进度输出。
+
 ## 构建与制镜
 
 [软件包锁](../../config/packages.lock)列出包及目标。[原生配方](../../config/packages/)定义文件、依赖与启动项，第三方配方由 [os01-packages](https://github.com/aagu/os01-packages) 提供。源码构建和缓存配置见[构建指南](../build/build.md#第三方软件包)。

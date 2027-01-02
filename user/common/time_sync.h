@@ -23,6 +23,12 @@ int time_sync_now(const char *ntp_override,
                   bool quiet,
                   uint64_t *out_epoch);
 
+/* Optional progress notification for interactive callers.  The callback
+ * receives a short stage name while probing, and NULL right before
+ * time_sync_now prints its result (or returns). */
+typedef void (*time_sync_progress_fn)(const char *stage, void *arg);
+void time_sync_set_progress_callback(time_sync_progress_fn fn, void *arg);
+
 #ifdef OS01_HOST_TEST
 void time_sync_set_hooks(int (*get_rt)(uint64_t *out_epoch),
                          int (*set_rt)(uint64_t epoch));

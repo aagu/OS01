@@ -3024,10 +3024,190 @@ static void test_ospkg_bootstrap_and_sync_system(void)
     assert(run_v2_args(root, sync_args, 1) != OSPKG_OK);
     assert(!file_exists(p_inittab));
 
+
     setenv("OSPKG_ARCH", "x86_64", 1);
     unsetenv("OSPKG_ABI");
     unsetenv("OSPKG_TARGET");
     ospkg_rm_rf(base);
+}
+
+/* ---- Progress output and -q/--quiet ---- */
+
+static int count_substr(const char *haystack, const char *needle)
+{
+    int n = 0;
+    size_t nl = strlen(needle);
+    const char *p = haystack;
+    while ((p = strstr(p, needle)) != NULL) {
+        n++;
+        p += nl;
+    }
+    return n;
+}
+
+static int capture_stderr_begin(FILE **tmp)
+{
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    assert(saved >= 0);
+    *tmp = tmpfile();
+    assert(*tmp != NULL);
+    assert(dup2(fileno(*tmp), STDERR_FILENO) >= 0);
+    return saved;
+}
+
+static char *capture_stderr_end(int saved, FILE *tmp, size_t *out_len)
+{
+    fflush(stderr);
+    assert(dup2(saved, STDERR_FILENO) >= 0);
+    close(saved);
+    assert(fseek(tmp, 0, SEEK_END) == 0);
+    long sz = ftell(tmp);
+    assert(sz >= 0);
+    assert(fseek(tmp, 0, SEEK_SET) == 0);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    assert(buf != NULL);
+    if (sz > 0) assert(fread(buf, 1, (size_t)sz, tmp) == (size_t)sz);
+    buf[sz] = '\0';
+    fclose(tmp);
+    *out_len = (size_t)sz;
+    return buf;
+}
+
+static void test_ospkg_progress(void)
+{
+    FILE *tmp = NULL;
+    size_t len = 0;
+    char *out = NULL;
+
+    /* 1. Forced-enabled rendering: stage label, byte bar, work bar, throttling. */
+    ospkg_progress_test_force(true);
+    int saved = capture_stderr_begin(&tmp);
+    ospkg_progress_init(false);
+    assert(ospkg_progress_enabled());
+    ospkg_progress_stage("checking demo");
+    ospkg_progress_download_begin("downloading demo", 100);
+    ospkg_progress_download_update(0);
+    ospkg_progress_download_update(25);
+    ospkg_progress_download_update(50);
+    ospkg_progress_download_update(50); /* unchanged percentage -> throttled */
+    ospkg_progress_download_update(100);
+    ospkg_progress_work("installing demo", 1, 4);
+    ospkg_progress_work("installing demo", 4, 4);
+    ospkg_progress_clear();
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len > 0);
+    assert(strstr(out, "checking demo") != NULL);
+    assert(strstr(out, "downloading demo") != NULL);
+    assert(strstr(out, "25%") != NULL);
+    assert(strstr(out, "50%") != NULL);
+    assert(strstr(out, "100%") != NULL);
+    assert(strstr(out, "installing demo") != NULL);
+    assert(strstr(out, "\r") != NULL);
+    assert(count_substr(out, " 50%") == 1);
+    free(out);
+
+    /* 2. -q/--quiet disables progress even when enabled by the TTY override. */
+    ospkg_progress_test_force(true);
+    saved = capture_stderr_begin(&tmp);
+    ospkg_progress_init(true);
+    assert(!ospkg_progress_enabled());
+    ospkg_progress_stage("hidden stage");
+    ospkg_progress_download_begin("hidden download", 10);
+    ospkg_progress_download_update(5);
+    ospkg_progress_work("hidden work", 1, 2);
+    ospkg_progress_clear();
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len == 0);
+    free(out);
+
+    /* 3. Without TTY override, a non-TTY stderr disables progress. */
+    ospkg_progress_test_clear_force();
+    saved = capture_stderr_begin(&tmp);
+    ospkg_progress_init(false);
+    assert(!ospkg_progress_enabled());
+    ospkg_progress_stage("non tty stage");
+    ospkg_progress_clear();
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len == 0);
+    free(out);
+
+    /* 4. Usage documents -q/--quiet. */
+    ospkg_progress_test_clear_force();
+    saved = capture_stderr_begin(&tmp);
+    const char *help_args[] = { "--help" };
+    assert(run_ospkg_args_v2(NULL, help_args, 1) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(strstr(out, "-q") != NULL);
+    assert(strstr(out, "--quiet") != NULL);
+    free(out);
+}
+
+static void test_ospkg_progress_cli(void)
+{
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    char valid_dir[OSPKG_MAX_PATH];
+    snprintf(valid_dir, sizeof(valid_dir), "%s/valid", OSPKG_FIXTURE_DIR);
+    const char *inst_args[] = { "--local-repo", valid_dir, "install", "app" };
+    const char *quiet_args[] = { "-q", "--local-repo", valid_dir, "install", "app" };
+    const char *quiet_long_args[] = { "--quiet", "--local-repo", valid_dir, "list" };
+    FILE *tmp = NULL;
+    size_t len = 0;
+    char *out = NULL;
+
+    /* 1. With progress active, install emits dynamic progress lines. */
+    char root[OSPKG_MAX_PATH];
+    make_v2_root(root, sizeof(root));
+    ospkg_progress_test_force(true);
+    int saved = capture_stderr_begin(&tmp);
+    assert(run_ospkg_args_v2(root, inst_args, 4) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len > 0);
+    assert(strstr(out, "\r") != NULL);
+    assert(strstr(out, "app") != NULL);
+    free(out);
+
+    /* remove also reports progress through the same display. */
+    const char *rm_args[] = { "--local-repo", valid_dir, "remove", "app" };
+    ospkg_progress_test_force(true);
+    saved = capture_stderr_begin(&tmp);
+    assert(run_ospkg_args_v2(root, rm_args, 4) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len > 0);
+    assert(strstr(out, "removing app") != NULL);
+    free(out);
+    ospkg_rm_rf(root);
+
+    /* 2. -q suppresses progress while command still succeeds. */
+    make_v2_root(root, sizeof(root));
+    ospkg_progress_test_force(true);
+    saved = capture_stderr_begin(&tmp);
+    assert(run_ospkg_args_v2(root, quiet_args, 5) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len == 0);
+    free(out);
+
+    /* 3. --quiet accepted for read-only commands too. */
+    ospkg_progress_test_force(true);
+    saved = capture_stderr_begin(&tmp);
+    assert(run_ospkg_args_v2(root, quiet_long_args, 4) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len == 0);
+    free(out);
+
+    ospkg_rm_rf(root);
+
+    /* 4. Non-TTY default: no progress bytes without any override. */
+    make_v2_root(root, sizeof(root));
+    ospkg_progress_test_clear_force();
+    saved = capture_stderr_begin(&tmp);
+    assert(run_ospkg_args_v2(root, inst_args, 4) == OSPKG_OK);
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len == 0);
+    free(out);
+    ospkg_rm_rf(root);
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
 }
 
 HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
@@ -3046,5 +3226,7 @@ HOST_CASE(ospkg, test_dev_repo, NULL, test_dev_repo, NULL)
 HOST_CASE(ospkg, test_ospkg_time_sync, NULL, test_ospkg_time_sync, NULL)
 HOST_CASE(ospkg, test_essential_upgrade_rollback_and_fand_unprotect, NULL, test_essential_upgrade_rollback_and_fand_unprotect, NULL)
 HOST_CASE(ospkg, test_ospkg_bootstrap_and_sync_system, NULL, test_ospkg_bootstrap_and_sync_system, NULL)
+HOST_CASE(ospkg, test_ospkg_progress, NULL, test_ospkg_progress, NULL)
+HOST_CASE(ospkg, test_ospkg_progress_cli, NULL, test_ospkg_progress_cli, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

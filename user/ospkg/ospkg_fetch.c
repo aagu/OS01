@@ -72,6 +72,7 @@ int ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes)
                 }
                 off += (size_t)w;
             }
+            ospkg_progress_download_update(total);
         }
         close(sfd);
         if (fsync(dfd) != 0 || close(dfd) != 0) {
@@ -160,6 +161,7 @@ int ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes)
             off += (size_t)w;
         }
         if (rc != OSPKG_OK) break;
+        ospkg_progress_download_update(total);
     }
 
     close(rfd);

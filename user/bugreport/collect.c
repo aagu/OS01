@@ -473,7 +473,7 @@ int bugreport_collect_all(const char *stage_dir, const char *note,
     char *argv_lsusb[]  = { (char *)"lsusb", NULL };
     char *argv_lsblk[]  = { (char *)"lsblk", NULL };
     char *argv_ipaddr[] = { (char *)"ipaddr", NULL };
-    char *argv_ospkg[]  = { (char *)"ospkg", (char *)"list", NULL };
+    char *argv_ospkg[]  = { (char *)"ospkg", (char *)"-q", (char *)"list", NULL };
 
     collect_command(mf, stage_dir, "cmd/lspci.txt", "/bin/lspci", argv_lspci, io_buf);
     collect_command(mf, stage_dir, "cmd/lsusb.txt", "/bin/lsusb", argv_lsusb, io_buf);
