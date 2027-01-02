@@ -327,6 +327,44 @@ jobs:
             bundle="build/$target/release-bundle"
             rm -rf "$bundle"
             mkdir -p "$bundle"
+            revs="$(PLAT_NAME="$plat" python3 - <<'PY'
+          import json, os, sys, urllib.request
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          from tools.pkg import v2
+
+          plat = os.environ["PLAT_NAME"]
+          base = "https://storage.googleapis.com/craton-repo"
+          max_rev = {f"kernel-{plat}": 0, f"boot-{plat}": 0}
+          for ch in ("testing", "stable"):
+              cur_url = f"{base}/channels/{ch}/aarch64/{plat}/aarch64-aapcs/current"
+              try:
+                  cur_txt = urllib.request.urlopen(cur_url, timeout=15).read().decode("utf-8")
+              except Exception:
+                  continue
+              snap = ""
+              for line in cur_txt.splitlines():
+                  if line.startswith("snapshot="):
+                      snap = line.split("=", 1)[1].strip()
+                      break
+              if not snap:
+                  continue
+              idx_url = f"{base}/snapshots/{snap}/aarch64/{plat}/aarch64-aapcs/INDEX.v2"
+              try:
+                  idx_raw = urllib.request.urlopen(idx_url, timeout=15).read()
+                  _, recs = v2.parse_index_v2(idx_raw)
+              except Exception:
+                  continue
+              for r in recs:
+                  n = r["name"]
+                  if n in max_rev and int(r["revision"]) > max_rev[n]:
+                      max_rev[n] = int(r["revision"])
+          print(f"{max_rev[f'kernel-{plat}'] + 1} {max_rev[f'boot-{plat}'] + 1}")
+          PY
+          )"
+            kern_rev="${revs%% *}"
+            boot_rev="${revs##* }"
+            echo "Resolved revisions for $target: kernel-$plat rev=$kern_rev, boot-$plat rev=$boot_rev"
             python3 scripts/mk_pkg_repo.py \
               --format 2 \
               --build-dir build/aarch64-clang \
@@ -335,6 +373,8 @@ jobs:
               --platform "$plat" \
               --abi aarch64-aapcs \
               --version 0.1.0 \
+              --kernel-revision "$kern_rev" \
+              --boot-revision "$boot_rev" \
               --lock build/aarch64-clang/packages.lock.resolved \
               --reuse-from build/aarch64-clang/release-repo \
               --kernel-file build/aarch64-clang/kernel/kernel.elf \

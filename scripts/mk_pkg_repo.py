@@ -583,7 +583,7 @@ def build_platform_boot_repo(args: argparse.Namespace) -> int:
                 src_path=Path(args.kernel_file),
                 target=target,
                 version=args.version,
-                revision=1,
+                revision=args.kernel_revision,
                 description=f"OS01 kernel for {args.platform}",
                 compression=args.compression,
                 compressor=args.compressor,
@@ -601,7 +601,7 @@ def build_platform_boot_repo(args: argparse.Namespace) -> int:
                 src_path=Path(args.boot_file),
                 target=target,
                 version=args.version,
-                revision=1,
+                revision=args.boot_revision,
                 description=f"OS01 UEFI bootloader for {args.platform}",
                 compression=args.compression,
                 compressor=args.compressor,
@@ -888,6 +888,18 @@ def main() -> int:
         default=None,
         type=Path,
         help="UEFI bootloader image to pack as boot-<platform> with --reuse-from",
+    )
+    ap.add_argument(
+        "--kernel-revision",
+        default=1,
+        type=int,
+        help="Revision for kernel-<platform> when using --reuse-from (default: 1)",
+    )
+    ap.add_argument(
+        "--boot-revision",
+        default=1,
+        type=int,
+        help="Revision for boot-<platform> when using --reuse-from (default: 1)",
     )
     args = ap.parse_args()
 
