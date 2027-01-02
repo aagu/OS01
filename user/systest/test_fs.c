@@ -714,11 +714,24 @@ void test_symlink_errors(void)
     CHECKF(rc == -1 && e == ENAMETOOLONG, "symlink_ENAMETOOLONG",
            "rc=%d errno=%d", "rc=%d errno=%d", rc, e);
 
-    // EOPNOTSUPP — tmpfs has no .symlink op (intentional, spec §3).
-    rc = symlink("/bin/busybox", "/tmp/t_nosym");
+    // tmpfs implements the symlink/readlink ops: creation on /tmp now
+    // succeeds and the target round-trips (the spec §3 -EOPNOTSUPP
+    // limitation is lifted).
+    unlink("/tmp/t_sym");
+    rc = symlink("/bin/busybox", "/tmp/t_sym");
     e = errno;
-    CHECKF(rc == -1 && e == EOPNOTSUPP, "symlink_EOPNOTSUPP_tmpfs",
-           "rc=%d errno=%d", "rc=%d errno=%d", rc, e);
+    CHECKF(rc == 0, "symlink_tmpfs_ok", "rc=%d errno=%d",
+           "rc=%d errno=%d", rc, e);
+    if (rc == 0) {
+        char tb[64];
+        rc = (int)readlink("/tmp/t_sym", tb, sizeof(tb));
+        e = errno;
+        CHECKF(rc == (int)(sizeof("/bin/busybox") - 1) &&
+                   memcmp(tb, "/bin/busybox", (size_t)rc) == 0,
+               "readlink_tmpfs_roundtrip", "rc=%d errno=%d",
+               "rc=%d errno=%d", rc, e);
+        unlink("/tmp/t_sym");
+    }
 
     // EEXIST — linkpath is exactly "/" (would replace the mount root).
     rc = symlink("/bin/busybox", "/");
