@@ -1,6 +1,8 @@
 {
   "applets": [],
-  "config_files": [],
+  "config_files": [
+    "/etc/inittab.d/20-fand.conf"
+  ],
   "conflicts": [],
   "depends": [],
   "description": "Dragon Q8B thermal fan control daemon",
@@ -10,6 +12,14 @@
       "from": "artifact/fand.elf",
       "mode": "0755",
       "path": "/bin/fand"
+    },
+    {
+      "arches": [
+        "aarch64"
+      ],
+      "from": "source/config/inittab.d/20-fand.conf",
+      "mode": "0644",
+      "path": "/etc/inittab.d/20-fand.conf"
     }
   ],
   "format": 1,
@@ -19,18 +29,9 @@
   "links": [],
   "name": "fand",
   "protected": false,
-  "revision": 2,
+  "revision": 3,
   "services": [],
-  "startup": [
-    {
-      "action": "once",
-      "arches": [
-        "aarch64"
-      ],
-      "command": "/bin/fand --wait-sec 5",
-      "id": "fand"
-    }
-  ],
+  "startup": [],
   "test_only": false,
   "type": "user",
   "version": "0.1.0"

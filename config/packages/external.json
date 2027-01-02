@@ -130,30 +130,40 @@
         "yes",
         "zcat"
       ],
+      "config_files": [
+        "/etc/inittab.d/10-tty1.conf"
+      ],
       "conflicts": [],
       "depends": [
         "libc"
       ],
       "description": "BusyBox multi-call binary and applet links",
       "domain": "runtime",
+      "files": [
+        {
+          "from": "source/config/inittab.d/10-tty1.conf",
+          "mode": "0644",
+          "path": "/etc/inittab.d/10-tty1.conf"
+        }
+      ],
+      "instance_dirs": [],
       "license": "GPL-2.0-only",
       "license_files": [
         "/usr/share/licenses/busybox/LICENSE"
       ],
+      "links": [],
       "only_arch": [
         "x86_64",
         "aarch64"
       ],
       "package": "busybox",
+      "packaging_revision": 1,
       "protected": true,
-      "stage": "busybox",
-      "type": "user",
-      "version": "1.36.1",
-      "config_files": [],
-      "instance_dirs": [],
-      "links": [],
       "services": [],
-      "startup": []
+      "stage": "busybox",
+      "startup": [],
+      "type": "user",
+      "version": "1.36.1"
     },
     "ca-certificates": {
       "conflicts": [],
@@ -195,6 +205,9 @@
     },
     "dropbear": {
       "applets": [],
+      "config_files": [
+        "/etc/inittab.d/30-dropbear.conf"
+      ],
       "conflicts": [],
       "depends": [
         "busybox",
@@ -202,31 +215,34 @@
       ],
       "description": "Dropbear SSH server",
       "domain": "runtime",
+      "files": [
+        {
+          "from": "source/config/inittab.d/30-dropbear.conf",
+          "mode": "0644",
+          "path": "/etc/inittab.d/30-dropbear.conf"
+        }
+      ],
+      "instance_dirs": [
+        "/etc/dropbear",
+        "/root/.ssh"
+      ],
       "license": "MIT",
       "license_files": [
         "/usr/share/licenses/dropbear/LICENSE"
       ],
+      "links": [],
       "only_arch": [
         "x86_64",
         "aarch64"
       ],
       "package": "dropbear",
+      "packaging_revision": 2,
       "protected": false,
-      "stage": "dropbear",
-      "type": "user",
-      "version": "2026.94.0",
-      "config_files": [],
-      "instance_dirs": [
-        "/etc/dropbear",
-        "/root/.ssh"
-      ],
-      "links": [],
       "services": [],
-      "startup": [
-        "dropbear_dir:sysinit:/bin/mkdir /etc/dropbear",
-        "sshd:once:/bin/setsid /bin/dropbear -R -F"
-      ],
-      "packaging_revision": 1
+      "stage": "dropbear",
+      "startup": [],
+      "type": "user",
+      "version": "2026.94.0"
     },
     "dte": {
       "conflicts": [],
@@ -277,11 +293,11 @@
         "aarch64"
       ],
       "package": "tinycc",
+      "packaging_revision": 1,
       "protected": false,
       "stage": "tinycc",
       "type": "user",
-      "version": "0.9.28",
-      "packaging_revision": 1
+      "version": "0.9.28"
     }
   }
 }

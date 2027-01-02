@@ -227,6 +227,12 @@ def recipe_pkginfo(
     abi: str,
     platform: str,
 ) -> dict[str, Any]:
+    all_declared_paths = {spec["path"] for spec in recipe.get("files", []) if isinstance(spec, dict) and "path" in spec}
+    active_paths = {spec["path"] for spec in recipe_files_for_arch(recipe, arch)}
+    config_files = [
+        cfg for cfg in recipe.get("config_files", [])
+        if cfg in active_paths or cfg not in all_declared_paths
+    ]
     return {
         "name": recipe["name"],
         "version": recipe["version"],
@@ -244,7 +250,7 @@ def recipe_pkginfo(
         "protected": recipe.get("protected", False),
         "test_only": recipe.get("test_only", False),
         "license_files": list(recipe.get("license_files", [])),
-        "config_files": list(recipe.get("config_files", [])),
+        "config_files": config_files,
         "instance_dirs": list(recipe.get("instance_dirs", [])),
         "services": _recipe_string_entries(recipe, "services", arch),
         "startup": _recipe_string_entries(recipe, "startup", arch),

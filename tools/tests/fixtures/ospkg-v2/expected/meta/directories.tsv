@@ -1,12 +1,13 @@
 # ospkg-directories-v2 format=2
 /bin	0755	app,busybox,init,system
-/etc	0755	app,system
+/etc	0755	app,init
 /home	0755	system
 /lib	0755	libfoo
 /opt	0755	system
 /usr	0755	app
 /var	0755	system
 /etc/dropbear	0755	system
+/etc/inittab.d	0755	init
 /opt/test	0755	system
 /usr/share	0755	app
 /var/lib	0755	system

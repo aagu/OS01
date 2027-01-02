@@ -744,9 +744,6 @@ def compose_repo(
                         f"not provided by the selected package closure"
                     )
 
-    startup_entries: list[tuple[str, str, str, str]] = []
-    seen_ids: set[str] = set()
-    seen_ttys: set[str] = set()
     for name in ordered_names:
         for sname, sexec in package_policies[name]["services"]:
             cmd = sexec.split()[0]
@@ -755,32 +752,63 @@ def compose_repo(
                     f"package {name!r} service {sname!r} command {cmd} does not exist "
                     f"in the selected package closure"
                 )
-        for sid, action, command in package_policies[name]["startup"]:
-            if sid in seen_ids:
-                raise ComposeError(f"duplicate startup id {sid!r} (package {name!r})")
-            seen_ids.add(sid)
-            if sid.startswith("tty"):
-                if sid in seen_ttys:
-                    raise ComposeError(f"duplicate tty startup id {sid!r}")
-                seen_ttys.add(sid)
+    # Validate /etc/inittab.d/* drop-in files in lexicographical order (same order as /bin/init).
+    dropin_files: list[tuple[str, str, bytes]] = []
+    for name in ordered_names:
+        for entry in pkg_data[name]["files"]:
+            p_str = entry["path"]
+            if p_str.startswith("/etc/inittab.d/") and "/" not in p_str[len("/etc/inittab.d/"):]:
+                base = p_str[len("/etc/inittab.d/"):]
+                if base and not base.startswith("."):
+                    dropin_files.append((base, name, entry["data"]))
+    dropin_files.sort(key=lambda item: item[0])
+
+    startup_by_id: dict[str, tuple[str, str, str, str]] = {}
+    startup_order: list[str] = []
+    for base, name, raw_data in dropin_files:
+        if b"\r" in raw_data or b"\x00" in raw_data:
+            raise ComposeError(f"package {name!r} drop-in /etc/inittab.d/{base} must be LF-only without NUL")
+        try:
+            text = raw_data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ComposeError(f"package {name!r} drop-in /etc/inittab.d/{base} is not valid UTF-8") from exc
+        for lineno, raw_line in enumerate(text.splitlines(), 1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            parts = stripped.split(":")
+            if len(parts) != 3:
+                raise ComposeError(
+                    f"package {name!r} drop-in /etc/inittab.d/{base}:{lineno}: "
+                    f"expected 3 colon-separated fields (id:action:command)"
+                )
+            sid, action, command = (x.strip() for x in parts)
+            if action not in STARTUP_ACTIONS or not command:
+                raise ComposeError(
+                    f"package {name!r} drop-in /etc/inittab.d/{base}:{lineno}: "
+                    f"malformed entry {stripped!r}"
+                )
             cmd = command.split()[0]
             if not cmd.startswith("/"):
                 raise ComposeError(
-                    f"package {name!r} startup {sid!r} command {command!r} must use an absolute path"
+                    f"package {name!r} drop-in /etc/inittab.d/{base}:{lineno}: "
+                    f"command {command!r} must use an absolute path"
                 )
             if cmd not in all_paths:
                 raise ComposeError(
-                    f"package {name!r} startup {sid!r} command {cmd} does not exist "
-                    f"in the selected package closure"
+                    f"package {name!r} drop-in /etc/inittab.d/{base}:{lineno}: "
+                    f"command {cmd} does not exist in the selected package closure"
                 )
-            startup_entries.append((sid, action, command, name))
-    if set_data["require_init"] and not seen_ttys:
-        default_cmd = "/bin/busybox ash"
-        if "/bin/busybox" in all_pkg_files:
-            startup_entries.append(("tty1", "respawn", default_cmd, "system"))
-    header = _inittab_header(Path(inittab_template) if inittab_template else None)
-    body_lines = [f"{sid}:{action}:{command}" for sid, action, command, _ in startup_entries]
-    inittab_bytes = header + (("\n".join(body_lines) + "\n").encode("utf-8") if body_lines else b"")
+            if sid:
+                if sid not in startup_by_id:
+                    startup_order.append(sid)
+                startup_by_id[sid] = (sid, action, command, name)
+            else:
+                key = f"__anon_{len(startup_order)}"
+                startup_order.append(key)
+                startup_by_id[key] = (sid, action, command, name)
+    startup_entries: list[tuple[str, str, str, str]] = [startup_by_id[k] for k in startup_order]
+    _ = inittab_template  # deprecated; init reads /etc/inittab.d/* drop-ins
 
     staging_root = staging
     manifest_file_rows: list[tuple[str, str, str]] = []
@@ -810,16 +838,9 @@ def compose_repo(
         system_link_rows.append(
             {"path": path, "target": info["target"], "provider": info["provider"]}
         )
-    inittab_path = "/etc/inittab"
-    inittab_dest = _write_staging_file(staging_root, inittab_path, inittab_bytes, 0o644)
-    manifest_file_rows.append((inittab_path, str(inittab_dest.resolve()), "0644"))
-    inittab_sha = _sha256(inittab_bytes)
-
     installed_rows: list[str] = []
     package_file_lists: dict[str, bytes] = {}
-    config_baseline_rows: list[tuple[str, str, str, str]] = [
-        (inittab_path, "system", inittab_sha, "generated-inittab")
-    ]
+    config_baseline_rows: list[tuple[str, str, str, str]] = []
     for cfg, (owner, sha) in sorted(config_paths.items()):
         config_baseline_rows.append((cfg, owner, sha, "package-config"))
     file_table_rows: list[str] = []
@@ -880,19 +901,6 @@ def compose_repo(
         package_file_lists[name] = ("\n".join(entries_lines) + "\n").encode("utf-8")
 
     system_lines = ["# ospkg-files-v2", "# format=2 owner=system"]
-    add_dir_refs(inittab_path, "system")
-    system_lines.append(
-        "\t".join(
-            ["file", "root", inittab_path, "system", "0644", inittab_sha,
-             str(len(inittab_bytes)), inittab_sha, "config"]
-        )
-    )
-    file_table_rows.append(
-        "\t".join(
-            ["file", inittab_path, "system", "0644", inittab_sha,
-             str(len(inittab_bytes)), inittab_sha, "config"]
-        )
-    )
     for link in system_link_rows:
         path = link["path"]
         add_dir_refs(path, "system")

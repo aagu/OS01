@@ -43,14 +43,16 @@
     }
   ],
   "format": 1,
-  "instance_dirs": [],
+  "instance_dirs": [
+    "/etc/inittab.d"
+  ],
   "license": "OS01",
   "license_files": [],
   "links": [],
   "name": "init",
   "protected": true,
   "reboot_required": true,
-  "revision": 3,
+  "revision": 4,
   "services": [],
   "startup": [],
   "test_only": false,

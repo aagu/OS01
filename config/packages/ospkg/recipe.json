@@ -19,7 +19,7 @@
   "links": [],
   "name": "ospkg",
   "protected": true,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,

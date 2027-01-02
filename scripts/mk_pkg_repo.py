@@ -274,6 +274,7 @@ def _external_package(
     desc: dict,
     *,
     target: dict[str, str],
+    ctx: dict[str, Path] | None = None,
     build_dir: Path,
     compression: str,
     compressor: Path | None,
@@ -357,6 +358,28 @@ def _external_package(
         dest = "/" + rel
         mode = path.stat().st_mode & 0o7777
         files.append({"path": dest, "data": path.read_bytes(), "mode": mode})
+    seen_paths = {f["path"] for f in files}
+    overlay_specs = native.recipe_files_for_arch(entry, target["arch"])
+    if overlay_specs and ctx is None:
+        raise MissingOutputError(f"external package {name!r} declares overlay files without build context")
+    for spec in overlay_specs:
+        assert ctx is not None
+        token = spec["from"]
+        try:
+            src = native.resolve_source_token(token, ctx)
+        except native.NativeError as exc:
+            raise MissingOutputError(f"external package {name!r} ({token}): {exc}") from exc
+        if not src.is_file():
+            raise MissingOutputError(
+                f"external package {name!r} declared overlay file {token!r} is missing: {src}"
+            )
+        dest = spec["path"]
+        if dest in seen_paths:
+            raise MissingOutputError(
+                f"external package {name!r} overlay file {dest!r} collides with stage output"
+            )
+        seen_paths.add(dest)
+        files.append({"path": dest, "data": src.read_bytes(), "mode": spec["mode"]})
     if not files:
         raise MissingOutputError(
             f"external package {name!r} declared output stage is empty: {stage_root}"
@@ -499,7 +522,7 @@ def build_repo_v2(args: argparse.Namespace) -> int:
             )
         else:
             archive, record = _external_package(
-                pkg_name, desc, target=target, build_dir=build_dir,
+                pkg_name, desc, target=target, ctx=ctx, build_dir=build_dir,
                 compression=args.compression,
                 compressor=args.compressor, lock_meta=lock_meta,
             )
@@ -598,7 +621,7 @@ def build_repo_v2(args: argparse.Namespace) -> int:
                 )
             else:
                 archive, record = _external_package(
-                    name, desc, target=target, build_dir=build_dir,
+                    name, desc, target=target, ctx=ctx, build_dir=build_dir,
                     compression=args.compression,
                     compressor=args.compressor, lock_meta=lock_meta,
                 )

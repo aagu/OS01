@@ -400,6 +400,7 @@ def preflight(
     recipes_dir: Path = ROOT / "config" / "packages",
     set_dir: Path = ROOT / "config" / "image-sets",
     inittab_paths: tuple[Path, ...] = (ROOT / "config" / "inittab",),
+    inittab_d_dir: Path | None = None,
     profiles: tuple[str, ...] = ("x86_64-clang", "aarch64-clang"),
     policy_path: Path = ROOT / "config" / "ospkg" / "release-policy.json",
     resolved_lock_path: Path | None = None,
@@ -518,7 +519,7 @@ def preflight(
     except (native.NativeError, v2.FormatError, OSError) as exc:
         errors.append(f"closure/recipe validation failed: {exc}")
 
-    # 2. inittab SSOT drift guard
+    # 2. /etc/inittab.d drop-in SSOT & legacy startup guard
     pkg_startup_ids: set[str] = set()
     for recipe in recipes.values():
         for arch in ("x86_64", "aarch64"):
@@ -527,16 +528,41 @@ def preflight(
             except native.NativeError:
                 lines = []
             for line in lines:
+                errors.append(
+                    f"recipe {recipe.get('name', '?')}: legacy 'startup' entry {line!r} is retired; "
+                    "ship a drop-in file under /etc/inittab.d/ instead"
+                )
                 sid = _extract_startup_id(line)
                 if sid:
                     pkg_startup_ids.add(sid)
-    for entry in ext_pkgs.values():
+    for ext_name, entry in ext_pkgs.items():
         if not isinstance(entry, dict):
             continue
         for item in entry.get("startup") or []:
+            errors.append(
+                f"external.json: package {ext_name!r} legacy 'startup' entry {item!r} is retired; "
+                "ship a drop-in file under /etc/inittab.d/ instead"
+            )
             sid = _extract_startup_id(item)
             if sid:
                 pkg_startup_ids.add(sid)
+
+    dropin_dir = inittab_d_dir if inittab_d_dir is not None else (ROOT / "config" / "inittab.d")
+    dropin_seen: dict[str, str] = {}
+    if dropin_dir.is_dir():
+        for df in sorted(p for p in dropin_dir.iterdir() if p.is_file() and not p.name.startswith(".")):
+            for lineno, raw in enumerate(df.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = raw.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                sid = _extract_startup_id(stripped)
+                if sid:
+                    if sid != "tty1" and sid in dropin_seen:
+                        errors.append(
+                            f"{df}:{lineno}: duplicate startup id {sid!r} (already in {dropin_seen[sid]})"
+                        )
+                    dropin_seen[sid] = str(df)
+                    pkg_startup_ids.add(sid)
 
     checked_inittabs: list[str] = []
     for inittab_path in inittab_paths:
@@ -550,7 +576,7 @@ def preflight(
             sid = _extract_startup_id(stripped)
             if sid and sid != "tty1" and sid in pkg_startup_ids:
                 errors.append(
-                    f"{inittab_path}:{lineno}: duplicate startup id {sid!r} is already managed by package metadata"
+                    f"{inittab_path}:{lineno}: duplicate startup id {sid!r} is already managed by /etc/inittab.d"
                 )
 
     # 2b. Optional SDK manifest target/ABI parity check
