@@ -436,7 +436,7 @@ int bugreport_collect_all(const char *stage_dir, const char *note,
     char sub[256];
     if (ensure_dir(stage_dir) != 0)
         return -errno;
-    const char *subdirs[] = { "kernel", "proc", "proc/pids", "cmd", "etc" };
+    const char *subdirs[] = { "kernel", "proc", "proc/pids", "cmd", "etc", "etc/inittab.d" };
     for (size_t i = 0; i < sizeof(subdirs) / sizeof(subdirs[0]); i++) {
         snprintf(sub, sizeof(sub), "%s/%s", stage_dir, subdirs[i]);
         if (ensure_dir(sub) != 0)
@@ -495,8 +495,11 @@ int bugreport_collect_all(const char *stage_dir, const char *note,
                 int n1 = snprintf(src_p, sizeof(src_p), "/etc/inittab.d/%s", ent->d_name);
                 int n2 = snprintf(rel_p, sizeof(rel_p), "etc/inittab.d/%s", ent->d_name);
                 if (n1 > 0 && (size_t)n1 < sizeof(src_p) && n2 > 0 && (size_t)n2 < sizeof(rel_p)) {
-                    collect_file(mf, stage_dir, src_p, rel_p,
-                                 BUGREPORT_ITEM_CAP, true, io_buf);
+                    struct stat st;
+                    if (stat(src_p, &st) == 0 && S_ISREG(st.st_mode)) {
+                        collect_file(mf, stage_dir, src_p, rel_p,
+                                     BUGREPORT_ITEM_CAP, true, io_buf);
+                    }
                 }
             }
             closedir(id);
