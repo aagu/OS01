@@ -726,38 +726,393 @@ int monitor_parse_thermal(const char *text, size_t len,
     return 0;
 }
 
+
+/* ── /proc/cpufreq ────────────────────────────────────────────────── */
+
+#define CF_H_VERSION      0x01u
+#define CF_H_SAMPLENS     0x02u
+#define CF_H_BACKEND      0x04u
+#define CF_H_TSCINV       0x08u
+#define CF_H_ARAT         0x10u
+#define CF_H_CPUCOUNT     0x20u
+#define CF_H_ALL          (CF_H_VERSION | CF_H_SAMPLENS | CF_H_BACKEND | \
+                           CF_H_TSCINV | CF_H_ARAT | CF_H_CPUCOUNT)
+
+#define CF_L_ONLINE       0x001u
+#define CF_L_STATE        0x002u
+#define CF_L_REASON       0x004u
+#define CF_L_SOURCE       0x008u
+#define CF_L_CPC_SPACE    0x010u
+#define CF_L_CUR_KHZ      0x020u
+#define CF_L_BASE_KHZ     0x040u
+#define CF_L_MIN_KHZ      0x080u
+#define CF_L_MAX_KHZ      0x100u
+#define CF_L_SAMPLED_NS   0x200u
+#define CF_L_ALL          0x3ffu
+
+static const char *span_trim_end(const char *vs, const char *le)
+{
+    while (le > vs && span_isspace(le[-1]))
+        le--;
+    return le;
+}
+
+static int parse_tri_flag(const char *vs, const char *le, int8_t *out)
+{
+    const char *p = span_skip_ws(vs, le);
+    const char *e = span_trim_end(p, le);
+
+    if (span_is(p, e, "0")) {
+        *out = 0;
+        return 0;
+    }
+    if (span_is(p, e, "1")) {
+        *out = 1;
+        return 0;
+    }
+    if (span_is(p, e, "na")) {
+        *out = -1;
+        return 0;
+    }
+    return -EINVAL;
+}
+
+static int parse_cpufreq_state(const char *vs, const char *ve,
+                               enum monitor_cpufreq_state *out)
+{
+    if (span_is(vs, ve, "ok")) {
+        *out = MONITOR_CPUFREQ_STATE_OK;
+    } else if (span_is(vs, ve, "static_meta")) {
+        *out = MONITOR_CPUFREQ_STATE_STATIC_META;
+    } else if (span_is(vs, ve, "unsupported")) {
+        *out = MONITOR_CPUFREQ_STATE_UNSUPPORTED;
+    } else if (span_is(vs, ve, "read_error")) {
+        *out = MONITOR_CPUFREQ_STATE_READ_ERROR;
+    } else if (span_is(vs, ve, "stale")) {
+        *out = MONITOR_CPUFREQ_STATE_STALE;
+    } else {
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static enum monitor_cpufreq_reason parse_cpufreq_reason(const char *vs,
+                                                        const char *ve)
+{
+    if (span_is(vs, ve, "none"))
+        return MONITOR_CPUFREQ_REASON_NONE;
+    if (span_is(vs, ve, "backend_unavailable"))
+        return MONITOR_CPUFREQ_REASON_BACKEND_UNAVAILABLE;
+    if (span_is(vs, ve, "hypervisor"))
+        return MONITOR_CPUFREQ_REASON_HYPERVISOR;
+    if (span_is(vs, ve, "no_aperf_mperf"))
+        return MONITOR_CPUFREQ_REASON_NO_APERF_MPERF;
+    if (span_is(vs, ve, "no_invariant_tsc"))
+        return MONITOR_CPUFREQ_REASON_NO_INVARIANT_TSC;
+    if (span_is(vs, ve, "no_base_freq"))
+        return MONITOR_CPUFREQ_REASON_NO_BASE_FREQ;
+    if (span_is(vs, ve, "no_cpc"))
+        return MONITOR_CPUFREQ_REASON_NO_CPC;
+    if (span_is(vs, ve, "cpc_pcc_only"))
+        return MONITOR_CPUFREQ_REASON_CPC_PCC_ONLY;
+    if (span_is(vs, ve, "cpc_meta_only"))
+        return MONITOR_CPUFREQ_REASON_CPC_META_ONLY;
+    if (span_is(vs, ve, "reg_read"))
+        return MONITOR_CPUFREQ_REASON_REG_READ;
+    if (span_is(vs, ve, "invalid_delta"))
+        return MONITOR_CPUFREQ_REASON_INVALID_DELTA;
+    return MONITOR_CPUFREQ_REASON_UNKNOWN;
+}
+
+static enum monitor_cpufreq_source parse_cpufreq_source(const char *vs,
+                                                        const char *ve)
+{
+    if (span_is(vs, ve, "none"))
+        return MONITOR_CPUFREQ_SOURCE_NONE;
+    if (span_is(vs, ve, "x86_aperf"))
+        return MONITOR_CPUFREQ_SOURCE_X86_APERF;
+    if (span_is(vs, ve, "acpi_cppc_meta"))
+        return MONITOR_CPUFREQ_SOURCE_ACPI_CPPC_META;
+    return MONITOR_CPUFREQ_SOURCE_UNKNOWN;
+}
+
+static enum monitor_cpufreq_cpc_space parse_cpufreq_cpc_space(const char *vs,
+                                                              const char *ve)
+{
+    if (span_is(vs, ve, "none"))
+        return MONITOR_CPUFREQ_CPC_SPACE_NONE;
+    if (span_is(vs, ve, "sysmem"))
+        return MONITOR_CPUFREQ_CPC_SPACE_SYSMEM;
+    if (span_is(vs, ve, "pcc"))
+        return MONITOR_CPUFREQ_CPC_SPACE_PCC;
+    if (span_is(vs, ve, "ffh"))
+        return MONITOR_CPUFREQ_CPC_SPACE_FFH;
+    if (span_is(vs, ve, "other"))
+        return MONITOR_CPUFREQ_CPC_SPACE_OTHER;
+    return MONITOR_CPUFREQ_CPC_SPACE_UNKNOWN;
+}
+
+static int span_u32_exact(const char *vs, const char *ve, uint32_t *out)
+{
+    const char *p = vs;
+    uint64_t v = 0;
+
+    if (span_u64(&p, ve, &v) != 0 || p != ve || v > UINT32_MAX)
+        return -EINVAL;
+    *out = (uint32_t)v;
+    return 0;
+}
+
+static int span_u64_exact(const char *vs, const char *ve, uint64_t *out)
+{
+    const char *p = vs;
+
+    if (span_u64(&p, ve, out) != 0 || p != ve)
+        return -EINVAL;
+    return 0;
+}
+
+static int parse_cpufreq_cpu_line(uint32_t idx, const char *vs, const char *le,
+                                  struct monitor_cpufreq_cpu_sample *c)
+{
+    unsigned have = 0;
+    const char *p = vs;
+
+    memset(c, 0, sizeof(*c));
+    c->cpu_id = idx;
+    c->state = MONITOR_CPUFREQ_STATE_UNKNOWN;
+    c->reason = MONITOR_CPUFREQ_REASON_UNKNOWN;
+    c->source = MONITOR_CPUFREQ_SOURCE_UNKNOWN;
+    c->cpc_space = MONITOR_CPUFREQ_CPC_SPACE_UNKNOWN;
+
+    while (p < le) {
+        const char *eq = p;
+        while (eq < le && *eq != '=' && !span_isspace(*eq))
+            eq++;
+        if (eq >= le || *eq != '=' || eq == p)
+            return -EINVAL;
+
+        const char *val_s = eq + 1;
+        const char *val_e = val_s;
+        while (val_e < le && !span_isspace(*val_e))
+            val_e++;
+        if (val_e == val_s)
+            return -EINVAL;
+
+        size_t nlen = (size_t)(eq - p);
+        if (nlen == 6 && memcmp(p, "online", 6) == 0) {
+            uint32_t v;
+            if (seen_field(&have, CF_L_ONLINE))
+                return -EINVAL;
+            if (span_u32_exact(val_s, val_e, &v) != 0 || v > 1u)
+                return -EINVAL;
+            c->online = v;
+        } else if (nlen == 5 && memcmp(p, "state", 5) == 0) {
+            if (seen_field(&have, CF_L_STATE))
+                return -EINVAL;
+            if (parse_cpufreq_state(val_s, val_e, &c->state) != 0)
+                return -EINVAL;
+        } else if (nlen == 6 && memcmp(p, "reason", 6) == 0) {
+            if (seen_field(&have, CF_L_REASON))
+                return -EINVAL;
+            c->reason = parse_cpufreq_reason(val_s, val_e);
+        } else if (nlen == 6 && memcmp(p, "source", 6) == 0) {
+            if (seen_field(&have, CF_L_SOURCE))
+                return -EINVAL;
+            c->source = parse_cpufreq_source(val_s, val_e);
+        } else if (nlen == 9 && memcmp(p, "cpc_space", 9) == 0) {
+            if (seen_field(&have, CF_L_CPC_SPACE))
+                return -EINVAL;
+            c->cpc_space = parse_cpufreq_cpc_space(val_s, val_e);
+        } else if (nlen == 7 && memcmp(p, "cur_khz", 7) == 0) {
+            if (seen_field(&have, CF_L_CUR_KHZ))
+                return -EINVAL;
+            if (span_u32_exact(val_s, val_e, &c->cur_khz) != 0)
+                return -EINVAL;
+        } else if (nlen == 8 && memcmp(p, "base_khz", 8) == 0) {
+            if (seen_field(&have, CF_L_BASE_KHZ))
+                return -EINVAL;
+            if (span_u32_exact(val_s, val_e, &c->base_khz) != 0)
+                return -EINVAL;
+        } else if (nlen == 7 && memcmp(p, "min_khz", 7) == 0) {
+            if (seen_field(&have, CF_L_MIN_KHZ))
+                return -EINVAL;
+            if (span_u32_exact(val_s, val_e, &c->min_khz) != 0)
+                return -EINVAL;
+        } else if (nlen == 7 && memcmp(p, "max_khz", 7) == 0) {
+            if (seen_field(&have, CF_L_MAX_KHZ))
+                return -EINVAL;
+            if (span_u32_exact(val_s, val_e, &c->max_khz) != 0)
+                return -EINVAL;
+        } else if (nlen == 10 && memcmp(p, "sampled_ns", 10) == 0) {
+            if (seen_field(&have, CF_L_SAMPLED_NS))
+                return -EINVAL;
+            if (span_u64_exact(val_s, val_e, &c->sampled_ns) != 0)
+                return -EINVAL;
+        }
+        /* unknown k=v keys are ignored for forward compatibility */
+
+        p = span_skip_ws(val_e, le);
+    }
+
+    return (have == CF_L_ALL) ? 0 : -EINVAL;
+}
+
+int monitor_parse_cpufreq(const char *text, size_t len,
+                          struct monitor_cpufreq_sample *out)
+{
+    if (!text || !out)
+        return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    if (len > MONITOR_CPUFREQ_CAP)
+        return -EOVERFLOW;
+
+    const char *p = text;
+    const char *end = text + len;
+    unsigned have = 0;
+    uint64_t version = 0;
+    uint64_t seen_cpu = 0;
+    uint32_t parsed_cpu_lines = 0;
+
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        const char *le = nl ? nl : end;
+        const char *vs = NULL;
+
+        if (line_value(p, le, "Version", &vs)) {
+            if (seen_field(&have, CF_H_VERSION))
+                goto fail;
+            if (span_u64_line(vs, le, &version) != 0 || version != 1ULL)
+                goto fail;
+        } else if (line_value(p, le, "SampleNs", &vs)) {
+            if (seen_field(&have, CF_H_SAMPLENS))
+                goto fail;
+            if (span_u64_line(vs, le, &out->sampled_ns) != 0)
+                goto fail;
+        } else if (line_value(p, le, "Backend", &vs)) {
+            const char *ve;
+            size_t blen;
+            if (seen_field(&have, CF_H_BACKEND))
+                goto fail;
+            ve = span_trim_end(vs, le);
+            blen = (size_t)(ve - vs);
+            if (blen == 0u || blen >= sizeof(out->backend))
+                goto fail;
+            for (size_t i = 0; i < blen; i++) {
+                if (span_isspace(vs[i]))
+                    goto fail;
+            }
+            memcpy(out->backend, vs, blen);
+            out->backend[blen] = '\0';
+        } else if (line_value(p, le, "TscInvariant", &vs)) {
+            if (seen_field(&have, CF_H_TSCINV))
+                goto fail;
+            if (parse_tri_flag(vs, le, &out->tsc_invariant) != 0)
+                goto fail;
+        } else if (line_value(p, le, "Arat", &vs)) {
+            if (seen_field(&have, CF_H_ARAT))
+                goto fail;
+            if (parse_tri_flag(vs, le, &out->arat) != 0)
+                goto fail;
+        } else if (line_value(p, le, "CpuCount", &vs)) {
+            if (seen_field(&have, CF_H_CPUCOUNT))
+                goto fail;
+            if (span_u32_line(vs, le, &out->ncpu) != 0 ||
+                out->ncpu > MONITOR_MAX_CPU)
+                goto fail;
+        } else {
+            const char *cp = span_skip_ws(p, le);
+            if ((size_t)(le - cp) >= 4 &&
+                cp[0] == 'c' && cp[1] == 'p' && cp[2] == 'u') {
+                const char *q = cp + 3;
+                const char *digits_s = q;
+                uint64_t idx = 0;
+
+                if (span_u64(&q, le, &idx) != 0)
+                    goto fail;
+                /* strict base-10: no leading zeros except "0" */
+                if ((size_t)(q - digits_s) > 1u && digits_s[0] == '0')
+                    goto fail;
+                if (q >= le || *q != ':')
+                    goto fail;
+                if (idx >= MONITOR_MAX_CPU)
+                    goto fail;
+                if (seen_cpu & (UINT64_C(1) << idx))
+                    goto fail;
+                seen_cpu |= (UINT64_C(1) << idx);
+                if (parse_cpufreq_cpu_line((uint32_t)idx,
+                                           span_skip_ws(q + 1, le), le,
+                                           &out->cpu[idx]) != 0)
+                    goto fail;
+                parsed_cpu_lines++;
+            } else if (!line_ignorable(p, le)) {
+                goto fail;
+            }
+        }
+
+        p = nl ? nl + 1 : end;
+    }
+
+    if (have != CF_H_ALL)
+        goto fail;
+    if (parsed_cpu_lines != out->ncpu)
+        goto fail;
+    for (uint32_t i = 0; i < out->ncpu; i++) {
+        if (!(seen_cpu & (UINT64_C(1) << i)))
+            goto fail;
+    }
+    return 0;
+
+fail:
+    memset(out, 0, sizeof(*out));
+    return -EINVAL;
+}
+
 /* ── Collection ───────────────────────────────────────────────────── */
 
 /* Read path into buf (capacity cap+1).  Returns the byte count, or -1
  * if the file could not be read, failed mid-way, or is longer than cap
  * (overlong files are invalid, never truncated). */
-static int64_t read_file_bounded(const char *path, char *buf, size_t cap)
+static int64_t read_file_bounded_err(const char *path, char *buf, size_t cap,
+                                     int *err_out)
 {
+    errno = 0;
     int fd = open(path, O_RDONLY);
-    if (fd < 0)
+    if (fd < 0) {
+        if (err_out)
+            *err_out = errno ? errno : EIO;
         return -1;
+    }
 
     size_t total = 0;
-    int failed = 0;
+    int err = 0;
     int64_t n;
 
     for (;;) {
+        errno = 0;
         n = read(fd, buf + total, cap + 1 - total);
         if (n < 0) {
-            failed = 1;
+            err = errno ? errno : EIO;
             break;
         }
         if (n == 0)
             break;                       /* stable EOF */
         total += (size_t)n;
         if (total > cap) {
-            failed = 1;                  /* longer than the protocol cap */
+            err = EOVERFLOW;             /* longer than the protocol cap */
             break;
         }
     }
 
     close(fd);
-    return failed ? -1 : (int64_t)total;
+    if (err_out)
+        *err_out = err;
+    return err ? -1 : (int64_t)total;
+}
+
+static int64_t read_file_bounded(const char *path, char *buf, size_t cap)
+{
+    return read_file_bounded_err(path, buf, cap, NULL);
 }
 
 static int pid_name_to_u64(const char *s, uint64_t *out)
@@ -826,13 +1181,37 @@ int monitor_collect(struct monitor_sample *out)
     char buf[MONITOR_STATUS_CAP + 1];
     int64_t n;
 
-    char *stat_buf = malloc(MONITOR_STAT_CAP + 1);
-    if (stat_buf) {
-        n = read_file_bounded("/proc/stat", stat_buf, MONITOR_STAT_CAP);
+    /* Single heap scratch buffer sized for the largest procfs file
+     * (/proc/cpufreq = 16576 + 1, which also covers /proc/stat = 8320 + 1). */
+    char *big_buf = malloc(MONITOR_CPUFREQ_CAP + 1);
+    if (big_buf) {
+        n = read_file_bounded("/proc/stat", big_buf, MONITOR_STAT_CAP);
         if (n >= 0 &&
-            monitor_parse_stat(stat_buf, (size_t)n, &out->stat) == 0)
+            monitor_parse_stat(big_buf, (size_t)n, &out->stat) == 0)
             out->stat_valid = 1;
-        free(stat_buf);
+
+        int cf_err = 0;
+        n = read_file_bounded_err("/proc/cpufreq", big_buf,
+                                  MONITOR_CPUFREQ_CAP, &cf_err);
+        if (n >= 0) {
+            if (monitor_parse_cpufreq(big_buf, (size_t)n, &out->cpufreq) == 0) {
+                out->cpufreq_present = true;
+                out->cpufreq_error = false;
+            } else {
+                out->cpufreq_present = false;
+                out->cpufreq_error = true;
+            }
+        } else if (cf_err == ENOENT) {
+            out->cpufreq_present = false;
+            out->cpufreq_error = false;
+        } else {
+            out->cpufreq_present = false;
+            out->cpufreq_error = true;
+        }
+        free(big_buf);
+    } else {
+        out->cpufreq_present = false;
+        out->cpufreq_error = true;
     }
 
     n = read_file_bounded("/proc/thermal", buf, MONITOR_THERMAL_CAP);

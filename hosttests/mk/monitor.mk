@@ -219,7 +219,8 @@ MONITOR_COLLECT_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user \
     -Dopen=mon_test_open -Dclose=mon_test_close -Dread=mon_test_read \
     -Dopendir=mon_test_opendir -Dreaddir=mon_test_readdir \
     -Dclosedir=mon_test_closedir \
-    -Dmalloc=mon_test_malloc -Dfree=mon_test_free
+    -Dmalloc=mon_test_malloc -Dfree=mon_test_free \
+    -Derrno=mon_test_errno
 
 $(TEST_BLD)/monitor_collect_production.o: $(TESTS_DIR)/user/monitor/collect.c \
 		$(TESTS_DIR)/user/monitor/collect.h

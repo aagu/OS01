@@ -10916,7 +10916,11 @@
         "test_tcgetattr_failure_no_restore",
         "test_three_second_delay_one_catchup",
         "test_process_rss_column_and_overflow",
-        "test_shorter_proc_list_erases_below"
+        "test_shorter_proc_list_erases_below",
+        "test_cpufreq_parse_and_collect",
+        "test_cpufreq_model_aggregation",
+        "test_cpufreq_fmt_khz_edges",
+        "test_cpufreq_render_output"
       ],
       "source": "hosttests/cases/test_monitor_user_suite.c",
       "subject": "monitor-user-suite",
@@ -10936,7 +10940,8 @@
       "subcases": [
         "test_wm_fmt_summaries_invalid_and_valid",
         "test_wm_fmt_cpu_rows",
-        "test_wm_fmt_proc_row_sanitizes_control_bytes"
+        "test_wm_fmt_proc_row_sanitizes_control_bytes",
+        "test_wm_fmt_freq_summary_and_rows"
       ],
       "source": "hosttests/cases/test_monitor_wm_format.c",
       "subject": "hosttests/cases/test_monitor_wm_format.c",

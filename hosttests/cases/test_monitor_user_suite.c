@@ -48,6 +48,7 @@
  * fixture-local variable (the production code never reads errno, it
  * only switches on open()'s -1 return). */
 static int fake_errno;
+extern int mon_test_errno;
 /* ── Production seam: the collect TU is compiled with the libc calls
  * renamed onto these shims (see MONITOR_COLLECT_CFLAGS in the
  * hosttests Makefile).  Signatures match OS01's libc declarations. ── */
@@ -73,6 +74,7 @@ struct fake_file {
     size_t len;
     size_t chunk;        /* 0 = serve the whole file in one read */
     int    missing;      /* open -> -ENOENT (process vanished) */
+    int    open_err;     /* if > 0, open fails with this errno */
 };
 
 static struct fake_file fake_files[FAKE_MAX_FILES];
@@ -159,6 +161,12 @@ int mon_test_open(const char *path, int flags, ...)
     struct fake_file *f = fake_find(path);
     if (!f || f->missing) {
         fake_errno = ENOENT;
+        mon_test_errno = ENOENT;
+        return -1;
+    }
+    if (f->open_err > 0) {
+        fake_errno = f->open_err;
+        mon_test_errno = f->open_err;
         return -1;
     }
     int fd = -1;
@@ -167,6 +175,7 @@ int mon_test_open(const char *path, int flags, ...)
     }
     if (fd < 0) {
         fake_errno = EMFILE;
+        mon_test_errno = EMFILE;
         return -1;
     }
     fd_slots[fd] = (int)(f - fake_files);
@@ -3301,6 +3310,313 @@ static void test_shorter_proc_list_erases_below(void)
     assert_true(memchr(cap(), 0x1b, cap_len) == NULL);
 }
 
+
+/* ── CPUFREQ-S0 M3 tests: parser, collect, model, fmt_khz, render ─── */
+
+static void test_cpufreq_parse_and_collect(void)
+{
+    struct monitor_cpufreq_sample cf;
+
+    /* Valid x86_aperf payload with unknown header + unknown line key +
+     * sampled_ns > SampleNs (allowed cross-CPU skew) + space/tab separator */
+    const char *valid_x86 =
+        "Version: 1\n"
+        "SampleNs: 184000000000\n"
+        "Backend: x86_aperf\n"
+        "TscInvariant: 1\n"
+        "Arat: 1\n"
+        "CpuCount: 2\n"
+        "FutureHdr: ignored_value\n"
+        "cpu0:\tonline=1 state=ok reason=none source=x86_aperf cpc_space=none cur_khz=3842000 base_khz=3000000 min_khz=0 max_khz=0 sampled_ns=184000000500 extra_key=abc\n"
+        "cpu1:  online=1 state=stale reason=none source=x86_aperf cpc_space=none cur_khz=3100000 base_khz=3000000 min_khz=0 max_khz=0 sampled_ns=180000000000\n";
+    assert_eq(monitor_parse_cpufreq(valid_x86, strlen(valid_x86), &cf), 0);
+    assert_eq(strcmp(cf.backend, "x86_aperf"), 0);
+    assert_eq(cf.tsc_invariant, 1);
+    assert_eq(cf.arat, 1);
+    assert_eq(cf.ncpu, 2u);
+    assert_eq(cf.cpu[0].state, MONITOR_CPUFREQ_STATE_OK);
+    assert_eq(cf.cpu[0].source, MONITOR_CPUFREQ_SOURCE_X86_APERF);
+    assert_eq(cf.cpu[0].cur_khz, 3842000u);
+    assert_eq(cf.cpu[0].base_khz, 3000000u);
+    assert_eq(cf.cpu[0].sampled_ns, 184000000500ULL);
+    assert_eq(cf.cpu[1].state, MONITOR_CPUFREQ_STATE_STALE);
+
+    /* Valid acpi_cppc static_meta payload */
+    const char *valid_cppc =
+        "Version: 1\n"
+        "SampleNs: 9000\n"
+        "Backend: acpi_cppc\n"
+        "TscInvariant: na\n"
+        "Arat: na\n"
+        "CpuCount: 1\n"
+        "cpu0:\tonline=1 state=static_meta reason=cpc_pcc_only source=acpi_cppc_meta cpc_space=pcc cur_khz=0 base_khz=2200000 min_khz=800000 max_khz=2600000 sampled_ns=9000\n";
+    assert_eq(monitor_parse_cpufreq(valid_cppc, strlen(valid_cppc), &cf), 0);
+    assert_eq(strcmp(cf.backend, "acpi_cppc"), 0);
+    assert_eq(cf.tsc_invariant, -1);
+    assert_eq(cf.arat, -1);
+    assert_eq(cf.cpu[0].state, MONITOR_CPUFREQ_STATE_STATIC_META);
+    assert_eq(cf.cpu[0].reason, MONITOR_CPUFREQ_REASON_CPC_PCC_ONLY);
+    assert_eq(cf.cpu[0].cpc_space, MONITOR_CPUFREQ_CPC_SPACE_PCC);
+    assert_eq(cf.cpu[0].max_khz, 2600000u);
+
+    /* Valid none / unsupported payload */
+    const char *valid_none =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 1\n"
+        "cpu0:\tonline=1 state=unsupported reason=hypervisor source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(valid_none, strlen(valid_none), &cf), 0);
+    assert_eq(cf.cpu[0].state, MONITOR_CPUFREQ_STATE_UNSUPPORTED);
+    assert_eq(cf.cpu[0].reason, MONITOR_CPUFREQ_REASON_HYPERVISOR);
+
+    /* Overlong (> MONITOR_CPUFREQ_CAP) -> -EOVERFLOW */
+    assert_eq(monitor_parse_cpufreq(valid_none, MONITOR_CPUFREQ_CAP + 1u, &cf), -EOVERFLOW);
+
+    /* Bad payloads -> -EINVAL */
+    /* Missing required header key (Arat) */
+    const char *bad_missing_hdr =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nCpuCount: 0\n";
+    assert_eq(monitor_parse_cpufreq(bad_missing_hdr, strlen(bad_missing_hdr), &cf), -EINVAL);
+
+    /* Duplicate header key */
+    const char *bad_dup_hdr =
+        "Version: 1\nSampleNs: 10\nSampleNs: 11\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 0\n";
+    assert_eq(monitor_parse_cpufreq(bad_dup_hdr, strlen(bad_dup_hdr), &cf), -EINVAL);
+
+    /* Wrong Version */
+    const char *bad_ver =
+        "Version: 2\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 0\n";
+    assert_eq(monitor_parse_cpufreq(bad_ver, strlen(bad_ver), &cf), -EINVAL);
+
+    /* Invalid TscInvariant */
+    const char *bad_tsc =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 2\nArat: 0\nCpuCount: 0\n";
+    assert_eq(monitor_parse_cpufreq(bad_tsc, strlen(bad_tsc), &cf), -EINVAL);
+
+    /* CpuCount > 64 */
+    const char *bad_cnt =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 65\n";
+    assert_eq(monitor_parse_cpufreq(bad_cnt, strlen(bad_cnt), &cf), -EINVAL);
+
+    /* CpuCount mismatch (missing cpu1:) */
+    const char *bad_mismatch =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 2\n"
+        "cpu0:\tonline=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(bad_mismatch, strlen(bad_mismatch), &cf), -EINVAL);
+
+    /* Sparse cpu1 without cpu0 */
+    const char *bad_sparse =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 1\n"
+        "cpu1:\tonline=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(bad_sparse, strlen(bad_sparse), &cf), -EINVAL);
+
+    /* Leading zero cpu00: */
+    const char *bad_zero =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 1\n"
+        "cpu00:\tonline=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(bad_zero, strlen(bad_zero), &cf), -EINVAL);
+
+    /* Duplicate cpu0: */
+    const char *bad_dup_cpu =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 2\n"
+        "cpu0:\tonline=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n"
+        "cpu0:\tonline=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(bad_dup_cpu, strlen(bad_dup_cpu), &cf), -EINVAL);
+
+    /* Duplicate k=v key inside cpu line */
+    const char *bad_dup_kv =
+        "Version: 1\nSampleNs: 10\nBackend: none\nTscInvariant: 0\nArat: 0\nCpuCount: 1\n"
+        "cpu0:\tonline=1 online=1 state=unsupported reason=none source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 max_khz=0 sampled_ns=10\n";
+    assert_eq(monitor_parse_cpufreq(bad_dup_kv, strlen(bad_dup_kv), &cf), -EINVAL);
+
+    /* Collect ENOENT -> cpufreq_present=false, cpufreq_error=false */
+    struct monitor_sample s;
+    monitor_sample_init(&s);
+    collect_fixture_reset(0);
+    assert_eq(monitor_collect(&s), 0);
+    assert_false(s.cpufreq_present);
+    assert_false(s.cpufreq_error);
+    monitor_sample_destroy(&s);
+
+    /* Collect EACCES -> cpufreq_present=false, cpufreq_error=true */
+    collect_fixture_reset(0);
+    struct fake_file *ff = fixture_add("/proc/cpufreq", valid_x86);
+    ff->open_err = EACCES;
+    assert_eq(monitor_collect(&s), 0);
+    assert_false(s.cpufreq_present);
+    assert_true(s.cpufreq_error);
+    monitor_sample_destroy(&s);
+
+    /* Collect valid /proc/cpufreq -> cpufreq_present=true, cpufreq_error=false */
+    collect_fixture_reset(0);
+    fixture_add("/proc/cpufreq", valid_x86);
+    assert_eq(monitor_collect(&s), 0);
+    assert_true(s.cpufreq_present);
+    assert_false(s.cpufreq_error);
+    assert_eq(s.cpufreq.ncpu, 2u);
+    assert_eq(s.cpufreq.cpu[0].cur_khz, 3842000u);
+    monitor_sample_destroy(&s);
+}
+
+static void test_cpufreq_model_aggregation(void)
+{
+    struct monitor_model m;
+    struct monitor_sample s;
+    monitor_model_init(&m);
+    memset(&s, 0, sizeof(s));
+
+    /* Round 1: cpu0 online ok (max_khz=0, base_khz=3000000, cur=3842000),
+     * cpu1 online ok (cur=1800000, max=4200000),
+     * cpu2 offline ok (cur=5000000, max=6000000) -> MUST be excluded */
+    s.stat_valid = 1;
+    s.stat.tick_hz = 100;
+    s.stat.ncpu = 3;
+    for (uint32_t i = 0; i < 3; i++) {
+        s.stat.cpu[i].cpu_id = i;
+        s.stat.cpu[i].online = (i < 2) ? 1u : 0u;
+        s.stat.cpu[i].valid = 1u;
+        s.stat.cpu[i].tick_hz = 100u;
+    }
+    s.cpufreq_present = true;
+    s.cpufreq_error = false;
+    s.cpufreq.ncpu = 3;
+    s.cpufreq.cpu[0].cpu_id = 0; s.cpufreq.cpu[0].online = 1;
+    s.cpufreq.cpu[0].state = MONITOR_CPUFREQ_STATE_OK;
+    s.cpufreq.cpu[0].cur_khz = 3842000u; s.cpufreq.cpu[0].base_khz = 3000000u; s.cpufreq.cpu[0].max_khz = 0u;
+
+    s.cpufreq.cpu[1].cpu_id = 1; s.cpufreq.cpu[1].online = 1;
+    s.cpufreq.cpu[1].state = MONITOR_CPUFREQ_STATE_OK;
+    s.cpufreq.cpu[1].cur_khz = 1800000u; s.cpufreq.cpu[1].base_khz = 2400000u; s.cpufreq.cpu[1].max_khz = 4200000u;
+
+    s.cpufreq.cpu[2].cpu_id = 2; s.cpufreq.cpu[2].online = 0;
+    s.cpufreq.cpu[2].state = MONITOR_CPUFREQ_STATE_OK;
+    s.cpufreq.cpu[2].cur_khz = 5000000u; s.cpufreq.cpu[2].max_khz = 6000000u;
+
+    assert_eq(monitor_model_update(&m, &s), 0);
+    assert_true(m.cpufreq_available);
+    assert_eq(m.freq_ok_count, 2u);
+    assert_eq(m.freq_min_cur_khz, 1800000u);
+    assert_eq(m.freq_max_cur_khz, 3842000u);
+    assert_eq(m.freq_cap_max_khz, 4200000u);
+    assert_eq(m.ncpu_rows, 2u);
+    assert_true(m.cpu_rows[0].freq_valid);
+    assert_eq(m.cpu_rows[0].freq_khz, 3842000u);
+    assert_eq(m.cpu_rows[0].freq_max_khz, 3000000u); /* fallback to base_khz */
+
+    /* Round 2: static_meta only (freq_ok_count == 0, base_khz=3000000, max_khz=0) */
+    s.cpufreq.ncpu = 1;
+    s.cpufreq.cpu[0].state = MONITOR_CPUFREQ_STATE_STATIC_META;
+    s.cpufreq.cpu[0].cur_khz = 0u;
+    s.cpufreq.cpu[0].base_khz = 3000000u;
+    s.cpufreq.cpu[0].max_khz = 0u;
+    assert_eq(monitor_model_update(&m, &s), 0);
+    assert_true(m.cpufreq_available);
+    assert_eq(m.freq_ok_count, 0u);
+    assert_eq(m.freq_min_cur_khz, 0u);
+    assert_eq(m.freq_max_cur_khz, 0u);
+    assert_eq(m.freq_cap_max_khz, 3000000u);
+    assert_false(m.cpu_rows[0].freq_valid);
+
+    /* Round 3: cpufreq error -> must clear all fields (no stale carryover) */
+    s.cpufreq_present = false;
+    s.cpufreq_error = true;
+    assert_eq(monitor_model_update(&m, &s), 0);
+    assert_false(m.cpufreq_available);
+    assert_eq(m.freq_ok_count, 0u);
+    assert_eq(m.freq_min_cur_khz, 0u);
+    assert_eq(m.freq_max_cur_khz, 0u);
+    assert_eq(m.freq_cap_max_khz, 0u);
+    assert_false(m.cpu_rows[0].freq_valid);
+
+    monitor_model_destroy(&m);
+}
+
+static void test_cpufreq_fmt_khz_edges(void)
+{
+    char buf[32];
+
+    assert_eq(monitor_fmt_khz(0u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "--"), 0);
+
+    assert_eq(monitor_fmt_khz(1u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "<1 MHz"), 0);
+
+    assert_eq(monitor_fmt_khz(499u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "<1 MHz"), 0);
+
+    assert_eq(monitor_fmt_khz(500u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "1 MHz"), 0);
+
+    assert_eq(monitor_fmt_khz(999499u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "999 MHz"), 0);
+
+    assert_eq(monitor_fmt_khz(999500u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "1.00 GHz"), 0);
+
+    assert_eq(monitor_fmt_khz(999600u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "1.00 GHz"), 0);
+
+    assert_eq(monitor_fmt_khz(1000000u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "1.00 GHz"), 0);
+
+    assert_eq(monitor_fmt_khz(UINT32_MAX - 5000u, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "4294.96 GHz"), 0);
+
+    assert_eq(monitor_fmt_khz(UINT32_MAX, buf, sizeof(buf)), 0);
+    assert_eq(strcmp(buf, "4294.97 GHz"), 0);
+
+    /* Small-buffer truncation returns -EOVERFLOW and clears out */
+    char tiny[6];
+    tiny[0] = 'X';
+    assert_eq(monitor_fmt_khz(3842000u, tiny, sizeof(tiny)), -EOVERFLOW);
+    assert_eq(tiny[0], '\0');
+    assert_eq(monitor_fmt_khz(1000u, NULL, 16u), -EINVAL);
+    assert_eq(monitor_fmt_khz(1000u, tiny, 0u), -EINVAL);
+}
+
+static void test_cpufreq_render_output(void)
+{
+    struct monitor_model m;
+    monitor_model_init(&m);
+    m.ncpu_rows = 1;
+    m.cpu_rows[0].cpu_id = 0;
+    m.cpu_rows[0].online = true;
+    m.cpu_rows[0].freq_valid = true;
+    m.cpu_rows[0].freq_khz = 3842000u;
+
+    /* Single frequency */
+    m.cpufreq_available = true;
+    m.freq_ok_count = 1;
+    m.freq_min_cur_khz = 3842000u;
+    m.freq_max_cur_khz = 3842000u;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Freq: 3.84 GHz"));
+    assert_not_null(strstr(cap(), "3.84 GHz"));
+
+    /* Range */
+    m.freq_ok_count = 2;
+    m.freq_min_cur_khz = 1800000u;
+    m.freq_max_cur_khz = 3842000u;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Freq: 1.80-3.84 GHz"));
+
+    /* Cap only (static_meta) */
+    m.freq_ok_count = 0;
+    m.freq_min_cur_khz = 0;
+    m.freq_max_cur_khz = 0;
+    m.freq_cap_max_khz = 2600000u;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Freq: -- (cap 2.60 GHz)"));
+
+    /* Unavailable */
+    m.cpufreq_available = false;
+    m.freq_cap_max_khz = 0;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Freq: --"));
+}
+
 /* ── Per-group setup hooks for shuffle isolation ─────────────────── */
 
 static void setup_collect(void)
@@ -3378,5 +3694,10 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_tcgetattr_failure_no_restore, setup_render, te
 HOST_CASE(HOSTTEST_SUITE_ID, test_three_second_delay_one_catchup, setup_render, test_three_second_delay_one_catchup, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_process_rss_column_and_overflow, setup_render, test_process_rss_column_and_overflow, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_shorter_proc_list_erases_below, setup_render, test_shorter_proc_list_erases_below, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_cpufreq_parse_and_collect, setup_collect, test_cpufreq_parse_and_collect, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_cpufreq_model_aggregation, setup_model, test_cpufreq_model_aggregation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_cpufreq_fmt_khz_edges, setup_render, test_cpufreq_fmt_khz_edges, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_cpufreq_render_output, setup_render, test_cpufreq_render_output, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

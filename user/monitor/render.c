@@ -329,6 +329,53 @@ static void tw_temp(struct tw *w, const struct monitor_model *m)
     tw_str(w, b);
 }
 
+
+/* ── Frequency (pure integer kHz formatting) ─────────────────────── */
+
+static void fmt_khz_or_dash(uint32_t khz, char *buf, size_t cap)
+{
+    if (monitor_fmt_khz(khz, buf, cap) != 0)
+        snprintf(buf, cap, "--");
+}
+
+static void tw_freq_summary(struct tw *w, const struct monitor_model *m)
+{
+    if (!m->cpufreq_available) {
+        tw_str(w, "Freq: --");
+        return;
+    }
+    if (m->freq_ok_count > 0u) {
+        char lo[16];
+        char hi[16];
+        char out[48];
+        fmt_khz_or_dash(m->freq_min_cur_khz, lo, sizeof(lo));
+        if (m->freq_min_cur_khz == m->freq_max_cur_khz) {
+            snprintf(out, sizeof(out), "Freq: %s", lo);
+        } else {
+            fmt_khz_or_dash(m->freq_max_cur_khz, hi, sizeof(hi));
+            const char *lo_sp = strchr(lo, ' ');
+            const char *hi_sp = strchr(hi, ' ');
+            if (lo_sp && hi_sp && strcmp(lo_sp, hi_sp) == 0) {
+                snprintf(out, sizeof(out), "Freq: %.*s-%s",
+                         (int)(lo_sp - lo), lo, hi);
+            } else {
+                snprintf(out, sizeof(out), "Freq: %s-%s", lo, hi);
+            }
+        }
+        tw_str(w, out);
+        return;
+    }
+    if (m->freq_cap_max_khz > 0u) {
+        char cap_str[16];
+        char out[48];
+        fmt_khz_or_dash(m->freq_cap_max_khz, cap_str, sizeof(cap_str));
+        snprintf(out, sizeof(out), "Freq: -- (cap %s)", cap_str);
+        tw_str(w, out);
+        return;
+    }
+    tw_str(w, "Freq: --");
+}
+
 /* ── Frame ───────────────────────────────────────────────────────── */
 
 int monitor_render(FILE *out, const struct monitor_model *m,
@@ -368,9 +415,15 @@ int monitor_render(FILE *out, const struct monitor_model *m,
         if (budget && line >= budget)
             break;
         char name[16];
+        char fstr[16];
+        char fcol[24];
         snprintf(name, sizeof name, "CPU%u: ", m->cpu_rows[i].cpu_id);
         tw_str(&w, name);
         tw_pct(&w, &m->cpu_rows[i].pct);
+        fmt_khz_or_dash(m->cpu_rows[i].freq_valid ? m->cpu_rows[i].freq_khz : 0u,
+                        fstr, sizeof fstr);
+        snprintf(fcol, sizeof fcol, "  %10s", fstr);
+        tw_str(&w, fcol);
         tw_newline(&w);
         line++;
     }
@@ -394,6 +447,8 @@ int monitor_render(FILE *out, const struct monitor_model *m,
 
     if (!(budget && line >= budget)) {
         tw_temp(&w, m);
+        tw_str(&w, "  |  ");
+        tw_freq_summary(&w, m);
         tw_newline(&w);
         line++;
     }

@@ -36,9 +36,11 @@
  * points so a lost round does not compress the time axis.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* target C library: bool/stdint via the OS01 libc headers */
 #include <monitor/collect.h>
@@ -67,6 +69,9 @@ struct monitor_cpu_row {
     uint32_t cpu_id;
     bool online;             /* carried from the sample for the header */
     struct monitor_pct pct;
+    bool freq_valid;         /* true iff online && state == OK && cur_khz > 0 */
+    uint32_t freq_khz;       /* live frequency in kHz when freq_valid */
+    uint32_t freq_max_khz;   /* max_khz ? max_khz : base_khz when online */
 };
 
 /* One process display row (sorted view).  comm is a copy owned by the
@@ -148,6 +153,12 @@ struct monitor_model {
     bool thermal_valid;
     struct monitor_thermal_sample thermal;   /* passthrough for the header */
 
+    bool cpufreq_available;          /* true when /proc/cpufreq valid this round */
+    uint32_t freq_ok_count;          /* online CPUs with freq_valid == true */
+    uint32_t freq_min_cur_khz;       /* min live kHz (0 when freq_ok_count == 0) */
+    uint32_t freq_max_cur_khz;       /* max live kHz (0 when freq_ok_count == 0) */
+    uint32_t freq_cap_max_khz;       /* max cap kHz across online OK/STATIC_META */
+
     uint32_t ncpu_rows;              /* sorted: pct desc, cpu_id asc, invalid last */
     struct monitor_cpu_row cpu_rows[MONITOR_MAX_CPU];
 
@@ -164,6 +175,41 @@ struct monitor_model {
     struct monitor_proc_base *proc_base;     /* owned array */
     uint32_t nproc_base;
 };
+
+/* Pure-integer kHz formatter (zero floating-point; minimum recommended
+ * cap >= 16 bytes):
+ *   0           -> "--"
+ *   1..499      -> "<1 MHz"
+ *   500..999499 -> "%u MHz" (rounded to nearest MHz)
+ *   >= 999500   -> "%u.%02u GHz" (uint64_t promotion, rounded to 0.01 GHz)
+ * Returns 0 on success, -EINVAL for invalid args, or -EOVERFLOW on
+ * truncation (clearing out[0] = '\0' so half-truncated units are never
+ * emitted). */
+static inline int monitor_fmt_khz(uint32_t khz, char *out, size_t cap)
+{
+    int n;
+
+    if (!out || cap == 0u)
+        return -EINVAL;
+    if (khz == 0u) {
+        n = snprintf(out, cap, "--");
+    } else if (khz < 500u) {
+        n = snprintf(out, cap, "<1 MHz");
+    } else if (khz < 999500u) {
+        uint32_t mhz = (khz + 500u) / 1000u;
+        n = snprintf(out, cap, "%u MHz", (unsigned)mhz);
+    } else {
+        uint64_t centi_ghz = ((uint64_t)khz + 5000ULL) / 10000ULL;
+        n = snprintf(out, cap, "%u.%02u GHz",
+                     (unsigned)(centi_ghz / 100ULL),
+                     (unsigned)(centi_ghz % 100ULL));
+    }
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
+        return -EOVERFLOW;
+    }
+    return 0;
+}
 
 /* Initialize a freshly-allocated or stack struct monitor_model.
  * Safe on an uninitialized (garbage) struct: zero-first, performs
