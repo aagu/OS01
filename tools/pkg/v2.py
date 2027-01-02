@@ -68,6 +68,7 @@ PKGINFO_KEYS = [
     "license_files", "config_files", "instance_dirs", "services",
     "startup", "applets",
 ]
+PKGINFO_OPTIONAL_KEYS = ("replaces",)
 LIST_KEYS = (
     "license_files", "config_files", "instance_dirs", "services",
     "startup", "applets",
@@ -446,6 +447,19 @@ def canonical_pkginfo(pkg: dict[str, Any], manifest_sha: str) -> dict[str, str]:
         raise FormatError(f"package {name}: missing/invalid license")
     deps = [format_dep_token(x) for x in pkg.get("deps", [])]
     conflicts = [format_dep_token(x) for x in pkg.get("conflicts", [])]
+    raw_replaces = pkg.get("replaces", [])
+    if not isinstance(raw_replaces, list):
+        raise FormatError(f"package {name}: replaces must be a list")
+    replaces: list[str] = []
+    seen_replaces: set[str] = set()
+    for item in raw_replaces:
+        rname = validate_name(item, f"{name}.replaces")
+        if rname == name:
+            raise FormatError(f"package {name}: replaces must not contain itself")
+        if rname in seen_replaces:
+            raise FormatError(f"package {name}: duplicate replaces entry {rname!r}")
+        seen_replaces.add(rname)
+        replaces.append(rname)
     def bool01(key: str) -> str:
         val = pkg.get(key, False)
         if isinstance(val, bool):
@@ -491,6 +505,8 @@ def canonical_pkginfo(pkg: dict[str, Any], manifest_sha: str) -> dict[str, str]:
     for item in _parse_list(fields["startup"], "startup"):
         if item.count(":") < 2 or item.startswith(":"):
             raise FormatError(f"package {name}: startup entry {item!r} must be id:action:command")
+    if replaces:
+        fields["replaces"] = ",".join(replaces)
     return fields
 
 
@@ -503,6 +519,14 @@ def render_pkginfo(fields: dict[str, str]) -> bytes:
         if CONTROL_RE.search(value) or "\t" in value:
             raise FormatError(f"PKGINFO field {key} contains a forbidden character")
         lines.append(f"{key}={value}")
+    for key in PKGINFO_OPTIONAL_KEYS:
+        if key in fields:
+            value = fields[key]
+            if value in ("", "-"):
+                continue
+            if CONTROL_RE.search(value) or "\t" in value:
+                raise FormatError(f"PKGINFO field {key} contains a forbidden character")
+            lines.append(f"{key}={value}")
     data = ("\n".join(lines) + "\n").encode("utf-8")
     if len(data) > 8192:
         raise FormatError("PKGINFO exceeds 8192 bytes")
@@ -525,7 +549,7 @@ def parse_pkginfo_bytes(data: bytes) -> dict[str, str]:
         if "=" not in line:
             raise FormatError(f"PKGINFO line {lineno}: missing '='")
         key, value = line.split("=", 1)
-        if key not in PKGINFO_KEYS:
+        if key not in PKGINFO_KEYS and key not in PKGINFO_OPTIONAL_KEYS:
             raise FormatError(f"PKGINFO line {lineno}: unknown key {key!r}")
         if key in fields:
             raise FormatError(f"PKGINFO duplicate key {key!r}")
@@ -550,6 +574,7 @@ def parse_pkginfo_bytes(data: bytes) -> dict[str, str]:
         "reboot_required": fields["reboot_required"],
         "deps": [] if fields["deps"] == "-" else fields["deps"].split(","),
         "conflicts": [] if fields["conflicts"] == "-" else fields["conflicts"].split(","),
+        "replaces": [] if fields.get("replaces", "-") in ("", "-") else fields["replaces"].split(","),
         "description": fields["description"],
         "protected": fields["protected"],
         "test_only": fields["test_only"],
@@ -567,7 +592,7 @@ def parse_pkginfo_bytes(data: bytes) -> dict[str, str]:
             raise FormatError(f"PKGINFO {key} must be 0 or 1")
     if canonical != fields:
         # report the first differing field for diagnostics
-        for key in PKGINFO_KEYS:
+        for key in [*PKGINFO_KEYS, *PKGINFO_OPTIONAL_KEYS]:
             if canonical.get(key) != fields.get(key):
                 raise FormatError(
                     f"PKGINFO field {key} is not canonical: {fields.get(key)!r} != {canonical.get(key)!r}"

@@ -190,5 +190,55 @@ class MkPkgRepoIncrementalTests(unittest.TestCase):
         self.assertEqual(bad, [], f"escaped literal \\\\n found in printf/fprintf: {bad}")
 
 
+    def test_pkginfo_replaces_optional_and_index_v2_unchanged(self) -> None:
+        from tools.pkg import v2
+
+        base_pkg = {
+            "name": "libgfx",
+            "version": "0.1.0",
+            "revision": 2,
+            "domain": "runtime",
+            "arch": "x86_64",
+            "platform": "any",
+            "abi": "x86_64-sysv",
+            "type": "lib",
+            "reboot_required": False,
+            "deps": [],
+            "conflicts": [],
+            "description": "gfx",
+            "license": "OS01",
+            "protected": False,
+            "test_only": False,
+            "license_files": [],
+            "config_files": [],
+            "instance_dirs": [],
+            "services": [],
+            "startup": [],
+            "applets": [],
+        }
+        msha = "0" * 64
+        # Without replaces: PKGINFO omits replaces= completely
+        f_plain = v2.canonical_pkginfo(base_pkg, msha)
+        self.assertNotIn("replaces", f_plain)
+        raw_plain = v2.render_pkginfo(f_plain)
+        self.assertNotIn(b"replaces=", raw_plain)
+        self.assertEqual(v2.parse_pkginfo_bytes(raw_plain), f_plain)
+
+        # With replaces: PKGINFO emits replaces=libgui and parses cleanly
+        pkg_rep = dict(base_pkg, replaces=["libgui"])
+        f_rep = v2.canonical_pkginfo(pkg_rep, msha)
+        self.assertEqual(f_rep["replaces"], "libgui")
+        raw_rep = v2.render_pkginfo(f_rep)
+        self.assertIn(b"replaces=libgui\n", raw_rep)
+        self.assertEqual(v2.parse_pkginfo_bytes(raw_rep), f_rep)
+
+        # Self-replace is forbidden
+        with self.assertRaises(v2.FormatError):
+            v2.canonical_pkginfo(dict(base_pkg, replaces=["libgfx"]), msha)
+
+        # INDEX.v2 stays strictly 14 columns
+        self.assertEqual(len(v2.INDEX_COLUMNS), 14)
+
+
 if __name__ == "__main__":
     unittest.main()

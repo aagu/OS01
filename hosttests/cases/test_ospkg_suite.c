@@ -3349,6 +3349,265 @@ static void test_dry_run_two_tier_preview(void)
 }
 
 HOST_CASE(ospkg, test_ospkg_progress_cli, NULL, test_ospkg_progress_cli, NULL)
+
+static void build_v2_replaces_pkg(const char *repo_root, const char *name,
+                                  const char *version, int revision,
+                                  const char *deps, const char *replaces,
+                                  int protected_flag,
+                                  const char *path1, const char *content1,
+                                  const char *path2, const char *content2,
+                                  char out_sha[OSPKG_MAX_SHA256],
+                                  uint64_t *out_size,
+                                  char out_manifest_sha[OSPKG_MAX_SHA256])
+{
+    char obj_dir[OSPKG_MAX_PATH];
+    snprintf(obj_dir, sizeof(obj_dir), "%s/objects/sha256", repo_root);
+    assert(ospkg_mkdir_p(obj_dir, 0755) == 0);
+
+    char manifest[1024];
+    size_t c1len = strlen(content1);
+    char sha1[OSPKG_MAX_SHA256];
+    assert(ospkg_sha256_buf(content1, c1len, sha1) == 0);
+    int mlen = 0;
+    if (path2 && content2) {
+        size_t c2len = strlen(content2);
+        char sha2[OSPKG_MAX_SHA256];
+        assert(ospkg_sha256_buf(content2, c2len, sha2) == 0);
+        mlen = snprintf(manifest, sizeof(manifest),
+                        "file\t%s\t0755\t%zu\t%s\n"
+                        "file\t%s\t0755\t%zu\t%s\n",
+                        path1, c1len, sha1, path2, c2len, sha2);
+    } else {
+        mlen = snprintf(manifest, sizeof(manifest),
+                        "file\t%s\t0755\t%zu\t%s\n",
+                        path1, c1len, sha1);
+    }
+    assert(mlen > 0 && (size_t)mlen < sizeof(manifest));
+    assert(ospkg_sha256_buf(manifest, (size_t)mlen, out_manifest_sha) == 0);
+
+    char rep_line[256] = "";
+    if (replaces && replaces[0]) {
+        snprintf(rep_line, sizeof(rep_line), "replaces=%s\n", replaces);
+    }
+    char pkginfo[2048];
+    int plen = snprintf(
+        pkginfo, sizeof(pkginfo),
+        "pkg_format=2\n"
+        "domain=runtime\n"
+        "name=%s\n"
+        "version=%s\n"
+        "revision=%d\n"
+        "arch=x86_64\n"
+        "platform=any\n"
+        "abi=x86_64-sysv\n"
+        "type=lib\n"
+        "reboot_required=0\n"
+        "deps=%s\n"
+        "conflicts=-\n"
+        "description=replaces test %s\n"
+        "manifest_sha256=%s\n"
+        "protected=%d\n"
+        "test_only=0\n"
+        "license=MIT\n"
+        "license_files=-\n"
+        "config_files=-\n"
+        "instance_dirs=-\n"
+        "services=-\n"
+        "startup=-\n"
+        "applets=-\n"
+        "%s",
+        name, version, revision, deps, name, out_manifest_sha,
+        protected_flag ? 1 : 0, rep_line);
+    assert(plen > 0 && (size_t)plen < sizeof(pkginfo));
+
+    char tar_path[OSPKG_MAX_PATH], zst_path[OSPKG_MAX_PATH];
+    snprintf(tar_path, sizeof(tar_path), "%s/.%s.tar", repo_root, name);
+    snprintf(zst_path, sizeof(zst_path), "%s/.%s.ospkg", repo_root, name);
+
+    FILE *tf = fopen(tar_path, "wb");
+    assert(tf != NULL);
+    write_tar_member_buf(tf, "PKGINFO", pkginfo, (size_t)plen, 0644);
+    write_tar_member_buf(tf, "MANIFEST", manifest, (size_t)mlen, 0644);
+    char rname[OSPKG_MAX_PATH];
+    snprintf(rname, sizeof(rname), "rootfs%s", path1);
+    write_tar_member_buf(tf, rname, content1, c1len, 0755);
+    if (path2 && content2) {
+        snprintf(rname, sizeof(rname), "rootfs%s", path2);
+        write_tar_member_buf(tf, rname, content2, strlen(content2), 0755);
+    }
+    uint8_t eof_blk[1024];
+    memset(eof_blk, 0, sizeof(eof_blk));
+    assert(fwrite(eof_blk, 1, sizeof(eof_blk), tf) == sizeof(eof_blk));
+    fclose(tf);
+
+    zstd_file(tar_path, zst_path);
+    unlink(tar_path);
+
+    struct stat st;
+    assert(stat(zst_path, &st) == 0);
+    *out_size = (uint64_t)st.st_size;
+    assert(ospkg_sha256_file(zst_path, out_sha) == 0);
+
+    char final_obj[OSPKG_MAX_PATH];
+    snprintf(final_obj, sizeof(final_obj), "%s/objects/sha256/%s", repo_root, out_sha);
+    assert(rename(zst_path, final_obj) == 0);
+}
+
+static void test_replaces_migration_and_recovery(void)
+{
+    char base[OSPKG_MAX_PATH];
+    snprintf(base, sizeof(base), "/tmp/ospkg_replaces_test_%d", (int)getpid());
+    ospkg_rm_rf(base);
+    assert(ospkg_mkdir_p(base, 0755) == 0);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+    assert(ospkg_mkdir_p(root, 0755) == 0);
+    assert(ospkg_mkdir_p(repo, 0755) == 0);
+
+    char p_proc[OSPKG_MAX_PATH], p_plat[OSPKG_MAX_PATH], p_bid[OSPKG_MAX_PATH];
+    snprintf(p_proc, sizeof(p_proc), "%s/proc", root);
+    assert(ospkg_mkdir_p(p_proc, 0755) == 0);
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root);
+    write_str(p_plat, "x86_64-uefi\n");
+    write_str(p_bid, "boot-rep-1\n");
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    unsetenv("OSPKG_ABI");
+    unsetenv("OSPKG_TARGET");
+
+    char dev_url[OSPKG_MAX_PATH + 16];
+    snprintf(dev_url, sizeof(dev_url), "file://%s", repo);
+
+    /* 1. 1->N split: libgui owns /lib/libgfx.so + /lib/libgui-extra.so.
+     *    libgfx + gui-libs both declare replaces=libgui; gui-libs depends on libgfx. */
+    char sha_gui[OSPKG_MAX_SHA256], msha_gui[OSPKG_MAX_SHA256];
+    char sha_gfx[OSPKG_MAX_SHA256], msha_gfx[OSPKG_MAX_SHA256];
+    char sha_guilibs[OSPKG_MAX_SHA256], msha_guilibs[OSPKG_MAX_SHA256];
+    char sha_legacy[OSPKG_MAX_SHA256], msha_legacy[OSPKG_MAX_SHA256];
+    char sha_init[OSPKG_MAX_SHA256], msha_init[OSPKG_MAX_SHA256];
+    char sha_badinit[OSPKG_MAX_SHA256], msha_badinit[OSPKG_MAX_SHA256];
+    uint64_t sz_gui = 0, sz_gfx = 0, sz_guilibs = 0, sz_legacy = 0, sz_init = 0, sz_badinit = 0;
+
+    build_v2_replaces_pkg(repo, "libgui", "0.1.0", 1, "-", NULL, 0,
+                          "/lib/libgfx.so", "old-gfx-bytes",
+                          "/lib/libgui-extra.so", "old-exclusive-bytes",
+                          sha_gui, &sz_gui, msha_gui);
+    build_v2_replaces_pkg(repo, "libgfx", "0.1.0", 2, "-", "libgui", 0,
+                          "/lib/libgfx.so", "new-gfx-bytes",
+                          NULL, NULL,
+                          sha_gfx, &sz_gfx, msha_gfx);
+    build_v2_replaces_pkg(repo, "gui-libs", "0.2.0", 3, "libgfx>=0.1.0", "libgui", 0,
+                          "/lib/libwm.so", "new-wm-bytes",
+                          NULL, NULL,
+                          sha_guilibs, &sz_guilibs, msha_guilibs);
+    build_v2_replaces_pkg(repo, "legacyapp", "0.1.0", 1, "libgui>=0.1.0", NULL, 0,
+                          "/bin/legacyapp", "legacy-bin",
+                          NULL, NULL,
+                          sha_legacy, &sz_legacy, msha_legacy);
+    build_v2_replaces_pkg(repo, "init", "0.1.0", 1, "-", NULL, 1,
+                          "/sbin/init", "init-bin",
+                          NULL, NULL,
+                          sha_init, &sz_init, msha_init);
+    build_v2_replaces_pkg(repo, "evil-init", "0.1.0", 1, "-", "init", 0,
+                          "/sbin/evil-init", "evil",
+                          NULL, NULL,
+                          sha_badinit, &sz_badinit, msha_badinit);
+
+    char rows[4096];
+    snprintf(rows, sizeof(rows),
+             "libgui\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "libgfx\t0.1.0\t2\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "gui-libs\t0.2.0\t3\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\tlibgfx>=0.1.0\t-\t%s\n"
+             "legacyapp\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\tlibgui>=0.1.0\t-\t%s\n"
+             "init\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "evil-init\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_gui, sha_gui, sha_gui, msha_gui,
+             (unsigned long long)sz_gfx, sha_gfx, sha_gfx, msha_gfx,
+             (unsigned long long)sz_guilibs, sha_guilibs, sha_guilibs, msha_guilibs,
+             (unsigned long long)sz_legacy, sha_legacy, sha_legacy, msha_legacy,
+             (unsigned long long)sz_init, sha_init, sha_init, msha_init,
+             (unsigned long long)sz_badinit, sha_badinit, sha_badinit, msha_badinit);
+    write_dev_index_v2(repo, "local-dev-rep1", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    const char *upd[] = { "--dev-repo", dev_url, "update" };
+    assert(run_v2_args(root, upd, 3) == OSPKG_OK);
+
+    /* Install libgui + legacyapp + init */
+    const char *inst_old[] = { "--dev-repo", dev_url, "install", "legacyapp", "init" };
+    assert(run_v2_args(root, inst_old, 5) == OSPKG_OK);
+
+    /* 2. Reverse-dep guard: legacyapp still depends on libgui -> gui-libs install MUST fail */
+    const char *inst_new[] = { "--dev-repo", dev_url, "install", "gui-libs" };
+    assert(run_v2_args(root, inst_new, 4) == OSPKG_ERR_VERIFY);
+
+    /* 3. Protected guard: replacing init MUST fail even with --force */
+    const char *inst_evil[] = { "--dev-repo", dev_url, "--force", "install", "evil-init" };
+    assert(run_v2_args(root, inst_evil, 5) == OSPKG_ERR_VERIFY);
+
+    /* 4. Remove legacyapp, then install gui-libs (pulls libgfx):
+     *    - /lib/libgfx.so handed off to libgfx with new bytes
+     *    - /lib/libwm.so installed by gui-libs
+     *    - /lib/libgui-extra.so deleted (exclusive to retired libgui)
+     *    - libgui retired from installed.db */
+    const char *rm_leg[] = { "--dev-repo", dev_url, "remove", "legacyapp" };
+    assert(run_v2_args(root, rm_leg, 4) == OSPKG_OK);
+    assert(run_v2_args(root, inst_new, 4) == OSPKG_OK);
+
+    char p_gfx[OSPKG_MAX_PATH], p_wm[OSPKG_MAX_PATH], p_extra[OSPKG_MAX_PATH];
+    snprintf(p_gfx, sizeof(p_gfx), "%s/lib/libgfx.so", root);
+    snprintf(p_wm, sizeof(p_wm), "%s/lib/libwm.so", root);
+    snprintf(p_extra, sizeof(p_extra), "%s/lib/libgui-extra.so", root);
+    assert_file_eq(p_gfx, "new-gfx-bytes");
+    assert_file_eq(p_wm, "new-wm-bytes");
+    struct stat st;
+    assert(stat(p_extra, &st) != 0);
+
+    ospkg_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    snprintf(ctx.root, sizeof(ctx.root), "%s", root);
+    ospkg_db_t db;
+    memset(&db, 0, sizeof(db));
+    assert(ospkg_db_load(&ctx, &db) == 0);
+    assert(ospkg_db_find_const(&db, "libgui") == NULL);
+    assert(ospkg_db_find_const(&db, "libgfx") != NULL);
+    assert(ospkg_db_find_const(&db, "gui-libs") != NULL);
+    ospkg_db_free(&db);
+
+    /* 5. Crash recovery via state/retire.pending: reinstall legacyapp (which pulls libgui? no, libgui has /lib/libgfx.so conflict),
+     *    so test crash recovery cleanly with a fresh package pair (pkgold -> pkgnew). */
+    char sha_old2[OSPKG_MAX_SHA256], msha_old2[OSPKG_MAX_SHA256];
+    uint64_t sz_old2 = 0;
+    build_v2_replaces_pkg(repo, "pkgold", "0.1.0", 1, "-", NULL, 0,
+                          "/lib/pkgold.so", "pkgold-data",
+                          NULL, NULL, sha_old2, &sz_old2, msha_old2);
+    snprintf(rows, sizeof(rows),
+             "pkgold\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_old2, sha_old2, sha_old2, msha_old2);
+    write_dev_index_v2(repo, "local-dev-rep2", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+    const char *inst_pkgold[] = { "--dev-repo", dev_url, "install", "pkgold" };
+    assert(run_v2_args(root, inst_pkgold, 4) == OSPKG_OK);
+
+    /* Simulate crash leaving state/retire.pending with pkgold */
+    char rp[OSPKG_MAX_PATH];
+    snprintf(rp, sizeof(rp), "%s/var/lib/pkg/state/retire.pending", root);
+    write_str(rp, "pkgold\n");
+    assert(ospkg_has_incomplete_txn(&ctx));
+    const char *rec_args[] = { "recover" };
+    assert(run_v2_args(root, rec_args, 1) == OSPKG_OK);
+    assert(!ospkg_has_incomplete_txn(&ctx));
+    assert(ospkg_db_load(&ctx, &db) == 0);
+    assert(ospkg_db_find_const(&db, "pkgold") == NULL);
+    ospkg_db_free(&db);
+
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_dry_run_two_tier_preview, NULL, test_dry_run_two_tier_preview, NULL)
+HOST_CASE(ospkg, test_replaces_migration_and_recovery, NULL, test_replaces_migration_and_recovery, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

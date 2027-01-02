@@ -291,6 +291,7 @@ int ospkg_parse_pkginfo_buf(const char *buf, size_t len, ospkg_pkginfo_t *out)
             else if (strcmp(key, "services") == 0) { bit = 1u << 20; }
             else if (strcmp(key, "startup") == 0) { bit = 1u << 21; }
             else if (strcmp(key, "applets") == 0) { bit = 1u << 22; }
+            else if (strcmp(key, "replaces") == 0) { bit = 1u << 23; }
         }
         if (!bit) { free(copy); return -1; }
         if (seen & bit) { free(copy); return -1; }
@@ -379,6 +380,27 @@ int ospkg_parse_pkginfo_buf(const char *buf, size_t len, ospkg_pkginfo_t *out)
                 snprintf(out->startup_raw, sizeof(out->startup_raw), "%s", val);
             else
                 snprintf(out->applets_raw, sizeof(out->applets_raw), "%s", val);
+        } else if (strcmp(key, "replaces") == 0) {
+            if (vlen == 0 || vlen >= sizeof(out->replaces_raw)) { free(copy); return -1; }
+            snprintf(out->replaces_raw, sizeof(out->replaces_raw), "%s", val);
+            if (strcmp(val, "-") != 0) {
+                char rbuf[OSPKG_INDEX_MAX_LINE];
+                snprintf(rbuf, sizeof(rbuf), "%s", val);
+                char *tok = rbuf;
+                while (*tok) {
+                    char *comma = strchr(tok, ',');
+                    if (comma) *comma = '\0';
+                    if (!ospkg_validate_name(tok)) { free(copy); return -1; }
+                    if (out->replace_count >= OSPKG_MAX_DEPS) { free(copy); return -1; }
+                    for (size_t ri = 0; ri < out->replace_count; ri++) {
+                        if (strcmp(out->replaces[ri], tok) == 0) { free(copy); return -1; }
+                    }
+                    snprintf(out->replaces[out->replace_count++], OSPKG_MAX_NAME, "%s", tok);
+                    if (!comma) break;
+                    tok = comma + 1;
+                    if (*tok == '\0') { free(copy); return -1; }
+                }
+            }
         }
     }
     free(copy);
@@ -390,6 +412,9 @@ int ospkg_parse_pkginfo_buf(const char *buf, size_t len, ospkg_pkginfo_t *out)
         if ((seen & V2_ALL) != V2_ALL) return -1;
         if (strcmp(out->license, "") == 0) return -1;
         if (out->manifest_sha256[0] == '\0') return -1;
+        for (size_t ri = 0; ri < out->replace_count; ri++) {
+            if (strcmp(out->replaces[ri], out->name) == 0) return -1;
+        }
     }
     if ((out->type == OSPKG_TYPE_KERNEL || out->type == OSPKG_TYPE_BOOT) &&
         out->reboot_required != 1) {

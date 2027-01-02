@@ -396,6 +396,7 @@ def _external_package(
         "reboot_required": bool(entry.get("reboot_required", False)),
         "deps": list(entry.get("depends", [])),
         "conflicts": list(entry.get("conflicts", [])),
+        "replaces": list(entry.get("replaces", [])),
         "description": entry.get("description", f"{name} (external recipe output)"),
         "license": entry.get("license"),
         "protected": bool(entry.get("protected", False)),

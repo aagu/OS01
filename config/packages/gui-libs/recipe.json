@@ -28,7 +28,10 @@
   "links": [],
   "name": "gui-libs",
   "protected": false,
-  "revision": 2,
+  "replaces": [
+    "libgui"
+  ],
+  "revision": 3,
   "services": [],
   "startup": [],
   "test_only": false,
