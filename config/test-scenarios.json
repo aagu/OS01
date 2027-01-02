@@ -12192,7 +12192,8 @@
         "Alt-screen (\\e[?1049h / \\e[?1049l) toggles alt_active and visibly updates/restores surface pixels",
         "Window resize drag updates TIOCSWINSZ and delivers SIGWINCH with matching rows, cols, xpixel, and ypixel",
         "Clicking TermB SSD close button exits TermB and reaps its child shell while TermA survives and executes commands cleanly",
-        "Window counts follow 2 -> 1 -> 2 -> 1 across two terminals, closing one terminal, opening monitor, and closing monitor, with probe titles matching actual windows"
+        "Window counts follow 2 -> 1 -> 2 -> 1 across two terminals, closing one terminal, opening monitor, and closing monitor, with probe titles matching actual windows",
+        "Launching /bin/terminal with a positional target program and args directly execs that program in the PTY and closes the window and target when the terminal exits"
       ],
       "failure_modes": [
         "PTY allocation collision or libwm surface creation/commit failure",

@@ -460,6 +460,7 @@ class TerminalWmCaseRunner:
                 "echo 'IFS= read -r line; printf \"%s\\n\" \"$line\" > /tmp/wb2.c' > /tmp/scwrite.sh",
                 "echo '/bin/tcc -o /tmp/wb2_bin /tmp/wb2.c && /tmp/wb2_bin; echo $? > /tmp/wb2_rc' > /tmp/stcc.sh",
                 "echo 'i=1; while [ $i -le 40 ]; do echo SCROLL_LINE_$i; i=$((i+1)); done; echo DONE > /tmp/scroll_done' > /tmp/sscroll.sh",
+                "echo 'echo \"EXEC_ARGS:$1:$2\" > /tmp/exec_args; echo EXEC_READY > /tmp/exec_ready; sleep 30' > /tmp/exec_target.sh",
             ):
                 ok, rc, _ = self._run_cmd_with_rc(scmd, timeout=self.cmd_timeout)
                 if not ok or rc != 0:
@@ -1052,6 +1053,62 @@ class TerminalWmCaseRunner:
             )
             if not wm_kv or self._find_window(wm_kv, "SysMon") is not None:
                 return self._fail(reasons, outcomes, case_name, f"SysMon did not exit on 'q': {wm_kv}")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 7d. Direct-exec target program argument (/bin/terminal <program> [args...]) ──
+            case_name = "term_wm_exec_target"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            ok, rc, _ = self._run_cmd_with_rc(
+                "/bin/terminal --windowed --socket /tmp/wm.sock --width 320 --height 200 "
+                "--title TermTgt --probe /tmp/term_tgt.state "
+                "/bin/sh /tmp/exec_target.sh alpha beta & printf '%s\\n' \"$!\" > /tmp/term_tgt.pid",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"failed to launch terminal with target program (ok={ok}, rc={rc})",
+                )
+
+            exec_args = self._wait_file_contains("/tmp/exec_args", "EXEC_ARGS:alpha:beta", timeout=12.0)
+            if not exec_args or "EXEC_ARGS:alpha:beta" not in exec_args:
+                return self._fail(reasons, outcomes, case_name, f"target argv mismatch: {exec_args!r}")
+            exec_ready = self._wait_file_contains("/tmp/exec_ready", "EXEC_READY", timeout=6.0)
+            if not exec_ready or "EXEC_READY" not in exec_ready:
+                return self._fail(reasons, outcomes, case_name, f"target did not run: {exec_ready!r}")
+
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("windows", "0")) >= 2 and self._find_window(d, "TermTgt") is not None,
+                timeout=STARTUP_TIMEOUT_SECONDS,
+            )
+            if not wm_kv or self._find_window(wm_kv, "TermTgt") is None:
+                return self._fail(reasons, outcomes, case_name, f"TermTgt window did not map: {wm_kv}")
+
+            tt_kv = self._wait_kv("/tmp/term_tgt.state", lambda d: d.get("ready") == "1", timeout=10.0)
+            if not tt_kv or tt_kv.get("ready") != "1":
+                return self._fail(reasons, outcomes, case_name, f"TermTgt probe not ready: {tt_kv}")
+            tt_pid = int(tt_kv.get("shell_pid", "0"))
+            if tt_pid <= 0:
+                return self._fail(reasons, outcomes, case_name, f"TermTgt invalid shell_pid: {tt_kv}")
+
+            ok, rc, out = self._run_cmd_with_rc(
+                "kill $(cat /tmp/term_tgt.pid) 2>/dev/null; sleep 2; "
+                f"if kill -0 {tt_pid} 2>/dev/null; then echo TARGET_ALIVE; else echo TARGET_GONE; fi",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or "TARGET_GONE" not in out:
+                return self._fail(reasons, outcomes, case_name, f"TermTgt target {tt_pid} still alive: {out}")
+
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "TermTgt") is None,
+                timeout=10.0,
+            )
+            if not wm_kv or int(wm_kv.get("windows", "0")) != 1:
+                return self._fail(reasons, outcomes, case_name, f"TermTgt window was not closed: {wm_kv}")
+            if self._find_window(wm_kv, "TermA") is None:
+                return self._fail(reasons, outcomes, case_name, f"TermA disappeared after TermTgt close: {wm_kv}")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             # Clean shutdown of TermA & wm
