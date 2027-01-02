@@ -1,5 +1,6 @@
 /* kernel/net/lwip.c — Unified lwIP stack adapter and readiness tracker */
 #include <net/device.h>
+#include <arch/irq.h>
 #include <net/lwip.h>
 #include <device/test_fault.h>
 #include <core/debug.h>
@@ -299,6 +300,7 @@ void net_lwip_shutdown(uint32_t drain_ms)
             for (unsigned iter = 0; iter < 4096; iter++) {
                 net_device_poll_all();
                 schedule();
+                arch_local_irq_enable();
                 if ((u32_t)(sys_now() - start) >= drain_ms)
                     break;
             }
