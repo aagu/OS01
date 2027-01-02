@@ -32,8 +32,8 @@
 #include <selftest/aarch64_user_runtime.h>
 #endif
 #include <memory/memory.h>      /* Phy_To_Virt */
-#include <memory/pmm.h>
-#include <memory/page_log.h>         /* alloc_4k_page / free_4k_page / PAGE_4K_* */
+#include <memory/pmm.h>         /* alloc_4k_page / free_4k_page / PAGE_4K_* */
+#include <memory/page_log.h>    /* chunked page-backed rollback log */
 #include <memory/shared_backing.h>  /* inode MAP_SHARED object registry */
 #include <memory/slab.h>        /* kmalloc / kfree */
 #include <memory/user_resident.h>

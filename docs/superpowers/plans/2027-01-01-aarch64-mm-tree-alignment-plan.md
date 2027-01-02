@@ -12,11 +12,11 @@
 
 ## 里程碑总览
 
-| 里程碑 | 核心交付 | 提交数 | 关键验证门禁 | 
-| ----- | ----- | ----- | ----- | 
-| **M1** | 共享 `pt_tree_teardown_user()` + 双架构 `exit()` 单趟回收 + AArch64 `walk_to_l3()`/`walk_to_l2()` 原子无锁快路径 | 4 步（Task 1–4） | `test-pt-tree`、`aarch64-pt-suite`、`vmm-gate-suite`、`user-vm`、双架构 QEMU `systest` | 
-| **M2** | 共享 `page_log` + `pt_tree_walk_lockstep()` + 双架构 `fork()` 迁移 + `copy_new_stage` 清理 | 5 步（Task 5–9） | `test-page-log`、`test-pt-tree`、`user-vm`（`SCHED_FORK_TEST_CLONE_A`）、双架构 QEMU `systest` | 
-| **M3** | `mm_t.arch_asid` + PMM `PG_SubpagePool` $O(1)$ 定位与 Slot 0 `page_meta` + AArch64 `user_mm`/`vmm_gate` 无锁化 | 5 步（Task 10–14） | `test-pmm-subpage-meta`、`vmm-gate-suite`、`aarch64-mm-quiesce`、双架构 QEMU `systest` + OPI6P 真机对比 | 
+| 里程碑 | 核心交付 | 提交数 | 关键验证门禁 |
+| ----- | ----- | ----- | ----- |
+| **M1** | 共享 `pt_tree_teardown_user()` + 双架构 `exit()` 单趟回收 + AArch64 `walk_to_l3()`/`walk_to_l2()` 原子无锁快路径 | 4 步（Task 1–4） | `test-pt-tree`、`aarch64-pt-suite`、`vmm-gate-suite`、`user-vm`、双架构 QEMU `systest` |
+| **M2** | 共享 `page_log` + `pt_tree_walk_lockstep()` + 双架构 `fork()` 迁移 + `copy_new_stage` 清理 | 5 步（Task 5–9） | `test-page-log`、`test-pt-tree`、`user-vm`（`SCHED_FORK_TEST_CLONE_A`）、双架构 QEMU `systest` |
+| **M3** | `mm_t.arch_asid` + PMM `PG_SubpagePool` $O(1)$ 定位与 Slot 0 `page_meta` + AArch64 `user_mm`/`vmm_gate` 无锁化 | 5 步（Task 10–14） | `test-pmm-subpage-meta`、`vmm-gate-suite`、`aarch64-mm-quiesce`、双架构 QEMU `systest` + OPI6P 真机对比 |
 
 ## M1：单趟后序页表树回收 + AArch64 L0/L1 原子无锁快路径
 
