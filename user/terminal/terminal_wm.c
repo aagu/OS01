@@ -1064,6 +1064,10 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     pty_opts.xpixel = (uint16_t)app->phys_w;
     pty_opts.ypixel = (uint16_t)app->phys_h;
     pty_opts.exec_cmd = (cfg && cfg->exec_cmd && cfg->exec_cmd[0]) ? cfg->exec_cmd : NULL;
+    if (cfg && cfg->exec_argv && cfg->exec_argv[0] && cfg->exec_argv[0][0] != '\0') {
+        pty_opts.shell_path = cfg->exec_argv[0];
+        pty_opts.shell_argv = cfg->exec_argv;
+    }
     pty_opts.nonblock = true;
 
     if (term_pty_spawn(&pty_opts, &app->pty) != 0) {

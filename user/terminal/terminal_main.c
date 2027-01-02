@@ -31,37 +31,65 @@ int main(int argc, char **argv)
         wm_cfg.dark = (env_dark[0] == '0') ? 0 : 1;
     }
 
+    bool end_opts = false;
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--winch-probe") == 0) {
-            if (i + 2 >= argc) return 2;
-            return terminal_winch_probe_run(argv[i + 1], atoi(argv[i + 2]));
-        } else if (strcmp(argv[i], "--windowed") == 0) {
-            /* Accepted for compatibility; terminal is always GUI windowed. */
-        } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
-            wm_cfg.socket_path = argv[++i];
-        } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
-            wm_cfg.width = (uint32_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
-            wm_cfg.height = (uint32_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
-            wm_cfg.title = argv[++i];
-        } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
-            wm_cfg.exec_cmd = argv[++i];
-        } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
-            wm_cfg.probe_path = argv[++i];
-        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-            if (term_wm_theme_parse_seed(argv[++i], &wm_cfg.seed)) {
+        const char *arg = argv[i];
+        if (!end_opts) {
+            if (strcmp(arg, "--") == 0) {
+                end_opts = true;
+                continue;
+            } else if (strcmp(arg, "--winch-probe") == 0) {
+                if (i + 2 >= argc) return 2;
+                return terminal_winch_probe_run(argv[i + 1], atoi(argv[i + 2]));
+            } else if (strcmp(arg, "--windowed") == 0) {
+                /* Accepted for compatibility; terminal is always GUI windowed. */
+                continue;
+            } else if (strcmp(arg, "--socket") == 0 && i + 1 < argc) {
+                wm_cfg.socket_path = argv[++i];
+                continue;
+            } else if (strcmp(arg, "--width") == 0 && i + 1 < argc) {
+                wm_cfg.width = (uint32_t)strtoul(argv[++i], NULL, 10);
+                continue;
+            } else if (strcmp(arg, "--height") == 0 && i + 1 < argc) {
+                wm_cfg.height = (uint32_t)strtoul(argv[++i], NULL, 10);
+                continue;
+            } else if (strcmp(arg, "--title") == 0 && i + 1 < argc) {
+                wm_cfg.title = argv[++i];
+                continue;
+            } else if (strcmp(arg, "--exec") == 0 && i + 1 < argc) {
+                wm_cfg.exec_cmd = argv[++i];
+                continue;
+            } else if (strcmp(arg, "--probe") == 0 && i + 1 < argc) {
+                wm_cfg.probe_path = argv[++i];
+                continue;
+            } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
+                if (term_wm_theme_parse_seed(argv[++i], &wm_cfg.seed)) {
+                    wm_cfg.theme_pinned_by_cli = true;
+                }
+                continue;
+            } else if (strcmp(arg, "--dark") == 0 && i + 1 < argc) {
+                wm_cfg.dark = (strcmp(argv[++i], "0") == 0) ? 0 : 1;
                 wm_cfg.theme_pinned_by_cli = true;
+                continue;
+            } else if (strcmp(arg, "--light") == 0) {
+                wm_cfg.dark = 0;
+                wm_cfg.theme_pinned_by_cli = true;
+                continue;
+            } else if (strcmp(arg, "--instance") == 0 && i + 1 < argc) {
+                wm_cfg.instance = (uint32_t)strtoul(argv[++i], NULL, 10);
+                continue;
+            } else if (arg[0] == '-') {
+                /* Unknown option: preserve legacy ignore behavior. */
+                continue;
             }
-        } else if (strcmp(argv[i], "--dark") == 0 && i + 1 < argc) {
-            wm_cfg.dark = (strcmp(argv[++i], "0") == 0) ? 0 : 1;
-            wm_cfg.theme_pinned_by_cli = true;
-        } else if (strcmp(argv[i], "--light") == 0) {
-            wm_cfg.dark = 0;
-            wm_cfg.theme_pinned_by_cli = true;
-        } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
-            wm_cfg.instance = (uint32_t)strtoul(argv[++i], NULL, 10);
         }
+        /* First positional argument is the direct-exec target program; the
+         * remaining argv entries (including NULL) are passed unchanged. */
+        wm_cfg.exec_argv = &argv[i];
+        break;
+    }
+    if (wm_cfg.exec_cmd && wm_cfg.exec_argv) {
+        return 2;
     }
 
     const term_font_t *wm_font = term_font_for_scale(TERM_SCALE_PCT_100);

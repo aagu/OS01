@@ -9,7 +9,8 @@
 typedef struct {
     const char *socket_path; /* NULL -> WM_SOCKET env or "/tmp/wm.sock" */
     const char *title;       /* NULL -> "Terminal" */
-    const char *exec_cmd;    /* NULL -> interactive ash/sh */
+    const char *exec_cmd;    /* NULL -> interactive ash/sh; shell command via /bin/sh -c */
+    char *const *exec_argv;  /* optional direct-exec argv [program, args..., NULL] */
     const char *probe_path;  /* NULL -> disabled */
     uint32_t    width;       /* 0 -> default 640 */
     uint32_t    height;      /* 0 -> default 400 */

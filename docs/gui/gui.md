@@ -178,7 +178,7 @@ make test-qemu SUITE=gui
 
 #### terminal 窗口化的既有支撑
 
-SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。`user/terminal` 现以登录 shell（`ash -l`）启动并加载 `/etc/profile`，直写与 WM 双渲染器均已支持多参数 CSI/SGR/OSC/UTF-8、SGR 16/256/RGB 真彩、粗体、反显及独立的 alt-screen 光标保存（`5925821`..`ea6f4c2`），可直接流畅运行 `/bin/dte` 等 TUI 编辑器。
+SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。`user/terminal` 现以登录 shell（`ash -l`）启动并加载 `/etc/profile`，直写与 WM 双渲染器均已支持多参数 CSI/SGR/OSC/UTF-8、SGR 16/256/RGB 真彩、粗体、反显及独立的 alt-screen 光标保存（`5925821`..`ea6f4c2`），可直接流畅运行 `/bin/dte` 等 TUI 编辑器。`/bin/terminal` 与 `/bin/console` 在选项之后接受位置参数作为直接 `exec` 的目标程序及其参数（如 `/bin/terminal /bin/dte file.txt`、`/bin/console /bin/dte file.txt`），无位置参数时仍启动交互式 shell；`/bin/terminal --exec <cmd>` 保留经 `/bin/sh -c` 执行命令串的语义。GUI 应用描述可用 `Exec=/bin/terminal` 配合 `Arg=` 打开只支持 TUI 的程序。
 
 ### 优化与验证项
 
