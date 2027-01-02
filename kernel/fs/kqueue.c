@@ -582,7 +582,7 @@ static bool kqueue_scan_snap(knote_snap_t *snap, int snap_count,
             if (now_ns >= s->deadline_ns)
                 s->fired = true;
         } else if (s->filter == EVFILT_SIGNAL) {
-            uint64_t sig_bit = 1ULL << s->ident;
+            uint64_t sig_bit = SIG_BIT(s->ident);
             if ((__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) & sig_bit) != 0)
                 s->fired = true;
         } else if (s->filter == EVFILT_USER) {
@@ -680,7 +680,7 @@ static int kqueue_commit_events(kqueue_t *kq, knote_snap_t *snap,
                 out->data = (int64_t)expirations;
             }
         } else if (kn->filter == EVFILT_SIGNAL) {
-            uint64_t sig_bit = 1ULL << kn->ident;
+            uint64_t sig_bit = SIG_BIT(kn->ident);
             uint64_t prev = __atomic_fetch_and(&current->signal, ~sig_bit,
                                                __ATOMIC_ACQ_REL);
             if ((prev & sig_bit) == 0)
@@ -866,7 +866,7 @@ int64_t do_kevent_core(int kq_fd,
                         earliest_timer_ns = kn->deadline_ns;
                     has_timer = true;
                 } else if (kn->filter == EVFILT_SIGNAL) {
-                    kq_sig_mask |= (1ULL << kn->ident);
+                    kq_sig_mask |= SIG_BIT(kn->ident);
                 }
             }
         }

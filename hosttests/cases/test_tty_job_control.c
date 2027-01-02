@@ -396,7 +396,7 @@ TEST_FUNC(test_tty_read_survivable_signal_eintr)
     test_task.ctty = NULL;
     test_task.blocked = 0;
     test_task.sighand[SIGCHLD].sa_handler = jc_eintr_dummy_handler;
-    __atomic_store_n(&test_task.signal, (uint64_t)1 << SIGCHLD,
+    __atomic_store_n(&test_task.signal, (1ULL << (SIGCHLD - 1)),
                      __ATOMIC_RELAXED);
 
     char buf[4];

@@ -447,7 +447,7 @@ static void test_evfilt_timer(void)
 
 static void hook_deliver_sigchld(void)
 {
-    __atomic_fetch_or(&current->signal, (1ULL << SIGCHLD), __ATOMIC_RELEASE);
+    __atomic_fetch_or(&current->signal, (1ULL << (SIGCHLD - 1)), __ATOMIC_RELEASE);
 }
 
 static void test_evfilt_signal_and_eintr(void)
@@ -477,13 +477,13 @@ static void test_evfilt_signal_and_eintr(void)
     assert_eq(out.filter, EVFILT_SIGNAL);
     assert_eq(out.data, 1);
     assert_eq(out.udata, (void *)0x516);
-    assert_true((observed_kq_sig_interest & (1ULL << SIGCHLD)) != 0);
+    assert_true((observed_kq_sig_interest & (1ULL << (SIGCHLD - 1))) != 0);
     assert_eq(test_task.kq_sig_interest, 0ULL);
-    assert_eq((test_task.signal & (1ULL << SIGCHLD)), 0ULL);
+    assert_eq((test_task.signal & (1ULL << (SIGCHLD - 1))), 0ULL);
 
     /* Unmanaged aborting signal (SIGTERM unblocked, default fatal) -> -EINTR */
     schedule_hook = NULL;
-    test_task.signal |= (1ULL << SIGTERM);
+    test_task.signal |= (1ULL << (SIGTERM - 1));
     struct timespec tmo = { .tv_sec = 1, .tv_nsec = 0 };
     assert_eq(do_kevent_core(kq, NULL, 0, &out, 1, &tmo), -EINTR);
     test_task.signal = 0;
@@ -651,7 +651,7 @@ TEST_FUNC(test_default_ignored_signal_does_not_abort_the_wait)
         { .fd = 0, .events = POLLIN, .revents = 0 },
     };
 
-    current->signal = (int64_t)(1ULL << SIGCHLD);
+    current->signal = (int64_t)(1ULL << (SIGCHLD - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};
@@ -679,7 +679,7 @@ TEST_FUNC(test_ignored_signal_does_not_abort_the_wait)
     };
 
     current->sighand[SIGTERM].sa_handler = SIG_IGN;
-    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->signal = (int64_t)(1ULL << (SIGTERM - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};
@@ -707,7 +707,7 @@ TEST_FUNC(test_blocked_signal_does_not_abort_the_wait)
         { .fd = 0, .events = POLLIN, .revents = 0 },
     };
 
-    current->signal = (int64_t)(1ULL << SIGALRM);
+    current->signal = (int64_t)(1ULL << (SIGALRM - 1));
     current->blocked = (int64_t)(1ULL << (SIGALRM - 1));
 
     poll_table_t pt = {0};
@@ -734,7 +734,7 @@ TEST_FUNC(test_pid1_default_signal_does_not_abort_the_wait)
     };
 
     current->pid = 1;
-    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->signal = (int64_t)(1ULL << (SIGTERM - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};
@@ -762,7 +762,7 @@ TEST_FUNC(test_handler_signal_aborts_the_wait_with_eintr)
     };
 
     current->sighand[SIGALRM].sa_handler = dummy_handler;
-    current->signal = (int64_t)(1ULL << SIGALRM);
+    current->signal = (int64_t)(1ULL << (SIGALRM - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};
@@ -790,7 +790,7 @@ TEST_FUNC(test_default_terminating_signal_aborts_the_wait_with_eintr)
         { .fd = 0, .events = POLLIN, .revents = 0 },
     };
 
-    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->signal = (int64_t)(1ULL << (SIGTERM - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};

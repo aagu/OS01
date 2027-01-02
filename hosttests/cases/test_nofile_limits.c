@@ -61,6 +61,8 @@ int64_t sys_native_wait4(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_exec(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_kill(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_signal(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
+int64_t sys_native_sigaction(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_sigreturn(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_getpid(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
@@ -1185,3 +1187,5 @@ HOST_CASE(nofile_limits, test_install_zero_limit_errno_split, NULL, test_install
 HOST_CASE(nofile_limits, test_install_missing_table_is_emfile, NULL, test_install_missing_table_is_emfile, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
+
+int64_t task_send_signal_info(int64_t pid, int sig, const void *info) { (void)pid; (void)sig; (void)info; return -38; }

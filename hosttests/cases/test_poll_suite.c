@@ -1109,7 +1109,7 @@ static void test_poll_signal_returns_eintr_no_schedule_no_residue(void)
     /* A pending signal that can act on the wait (SIGALRM, default
      * action) aborts the poll with -EINTR.  The pending mask is indexed
      * by signal NUMBER (bit N == signal N). */
-    current->signal = (int64_t)(1ULL << SIGALRM);
+    current->signal = (int64_t)(1ULL << (SIGALRM - 1));
     current->blocked = 0;
 
     poll_table_t pt = {0};
@@ -2446,7 +2446,7 @@ void wait_queue_arm(wait_queue_t *wq)
         spin_unlock_irqrestore(&p->lock, pflags);
         /* Pending mask is indexed by signal NUMBER (bit N == signal N).
          * SIGALRM carries a default action, so it can abort the wait. */
-        current->signal = (int64_t)(1ULL << SIGALRM);
+        current->signal = (int64_t)(1ULL << (SIGALRM - 1));
         current->blocked = 0;
     }
 

@@ -41,7 +41,7 @@ void itimer_virt_prof_tick(struct task_struct *cur, bool in_user)
     if (in_user && cur->it_virt_expire_ticks > 0) {
         cur->it_virt_expire_ticks--;
         if (cur->it_virt_expire_ticks == 0) {
-            __atomic_fetch_or(&cur->signal, (1ULL << SIGVTALRM), __ATOMIC_RELEASE);
+            __atomic_fetch_or(&cur->signal, (int64_t)SIG_BIT(SIGVTALRM), __ATOMIC_RELEASE);
             cur->it_virt_expire_ticks = cur->it_virt_interval_ticks;
         }
     }
@@ -49,7 +49,7 @@ void itimer_virt_prof_tick(struct task_struct *cur, bool in_user)
     if (cur->it_prof_expire_ticks > 0) {
         cur->it_prof_expire_ticks--;
         if (cur->it_prof_expire_ticks == 0) {
-            __atomic_fetch_or(&cur->signal, (1ULL << SIGPROF), __ATOMIC_RELEASE);
+            __atomic_fetch_or(&cur->signal, (int64_t)SIG_BIT(SIGPROF), __ATOMIC_RELEASE);
             cur->it_prof_expire_ticks = cur->it_prof_interval_ticks;
         }
     }

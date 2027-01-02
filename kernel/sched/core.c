@@ -402,13 +402,13 @@ void sched_notify_wait_parent_locked(task_t *parent)
         __atomic_load_n(&parent->state, __ATOMIC_ACQUIRE) == TASK_ZOMBIE) {
         return;
     }
-    __atomic_fetch_or(&parent->signal, (1ULL << SIGCHLD), __ATOMIC_RELEASE);
+    __atomic_fetch_or(&parent->signal, (int64_t)SIG_BIT(SIGCHLD), __ATOMIC_RELEASE);
     blocker_wake_locked(parent);
 #ifdef SIG_DFL
     if (parent->blocker.type == BLOCKER_NONE &&
         blocker_state_snapshot(parent) == TASK_INTERRUPTIBLE) {
         if (__atomic_load_n(&parent->kq_sig_interest, __ATOMIC_ACQUIRE) &
-            (1ULL << SIGCHLD)) {
+            SIG_BIT(SIGCHLD)) {
             task_wake(parent);
         } else if (!(parent->blocked & (1ULL << (SIGCHLD - 1)))) {
             void (*chld_handler)(int) = parent->sighand[SIGCHLD].sa_handler;
@@ -431,14 +431,14 @@ void sched_notify_stop_parent_locked(task_t *parent)
     if (parent->sighand[SIGCHLD].sa_flags & SA_NOCLDSTOP)
         post_sigchld = false;
     if (post_sigchld)
-        __atomic_fetch_or(&parent->signal, (1ULL << SIGCHLD), __ATOMIC_RELEASE);
+        __atomic_fetch_or(&parent->signal, (int64_t)SIG_BIT(SIGCHLD), __ATOMIC_RELEASE);
     blocker_wake_locked(parent);
 #ifdef SIG_DFL
     if (post_sigchld &&
         parent->blocker.type == BLOCKER_NONE &&
         blocker_state_snapshot(parent) == TASK_INTERRUPTIBLE) {
         if (__atomic_load_n(&parent->kq_sig_interest, __ATOMIC_ACQUIRE) &
-            (1ULL << SIGCHLD)) {
+            SIG_BIT(SIGCHLD)) {
             task_wake(parent);
         } else if (!(parent->blocked & (1ULL << (SIGCHLD - 1)))) {
             void (*chld_handler)(int) = parent->sighand[SIGCHLD].sa_handler;
@@ -475,7 +475,7 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
     thread_group_t *tg = cur->tg;
     if (!tg) {
         uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-        if ((__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & (1ULL << SIGKILL)) != 0 ||
+        if ((__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & SIG_BIT(SIGKILL)) != 0 ||
             __atomic_load_n(&cur->cont_seq, __ATOMIC_ACQUIRE) != expected_cont_seq) {
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
             return;
@@ -504,7 +504,7 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
     uint64_t tgf = spin_lock_irqsave(&tg->lock);
     if (tg->exiting || tg->execing ||
-        (__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & (1ULL << SIGKILL)) != 0 ||
+        (__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & SIG_BIT(SIGKILL)) != 0 ||
         __atomic_load_n(&tg->cont_seq, __ATOMIC_ACQUIRE) != expected_cont_seq) {
         spin_unlock_irqrestore(&tg->lock, tgf);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
@@ -529,7 +529,7 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
              * WUNTRACED report would hang.  Idempotent: members that
              * already have the bit keep it; SIGCONT clears the whole
              * stop mask. */
-            __atomic_fetch_or(&m->signal, (uint64_t)1 << sig,
+            __atomic_fetch_or(&m->signal, (int64_t)SIG_BIT(sig),
                               __ATOMIC_ACQ_REL);
             if (__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE) {
                 task_wake(m);

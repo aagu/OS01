@@ -400,6 +400,7 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
     "signal.h": [
         "sigprocmask",
         "sigaction",
+        "sigqueue",
         "kill",
         "signal",
         "sigreturn_trampoline",

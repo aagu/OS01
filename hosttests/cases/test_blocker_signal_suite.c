@@ -307,9 +307,9 @@ static void suite_signal_path(void)
     blocked.pid = 14;
     blocked.cpu = 0;
     blocked.allowed_cpus = _mk_mask(1);
-    blocked.signal = (1ULL << SIGTERM); /* a pending, unblocked fatal signal */
+    blocked.signal = (1ULL << (SIGTERM - 1)); /* a pending, unblocked fatal signal */
     blocked.blocked = 0;
-    blocked.abort_wait_signals = (1ULL << SIGTERM);
+    blocked.abort_wait_signals = (1ULL << (SIGTERM - 1));
     blocked.blocker.type = BLOCKER_NANOSLEEP;
     blocked.blocker.check = check_cb;
     blocked.blocker.signal_can_wake = true;
@@ -362,7 +362,7 @@ static void inject_sigterm_on_unlock(spinlock_T *lock, int acquire)
 {
     if (!acquire && lock == &task_list_lock) {
         mock_lock_event_hook = NULL;
-        mock_sched_current->signal |= (1ULL << SIGTERM);
+        mock_sched_current->signal |= (1ULL << (SIGTERM - 1));
     }
 }
 
@@ -477,7 +477,7 @@ static void suite_finish_switch_notifies_waitable_parent_only(void)
     mock_lock_log_count = 0;
     assert_false(task_finish_switch(&child));
     assert_eq(0, (int)child.on_cpu);
-    assert_true((parent.signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((parent.signal & (1ULL << (SIGCHLD - 1))) != 0);
     assert_eq(TASK_RUNNING, (int)parent.state);
     assert_eq(BLOCKER_NONE, parent.blocker.type);
     assert_eq(1, mock_enqueue_calls);
@@ -606,7 +606,7 @@ static void suite_signal_already_pending_before_sleep(void)
     self.cpu = 0;
     self.allowed_cpus = _mk_mask(1);
     self.thread = &init_thread;
-    self.signal = (1ULL << SIGTERM);
+    self.signal = (1ULL << (SIGTERM - 1));
     mock_sched_current = &self;
 
     assert_eq(-EINTR, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
@@ -629,7 +629,7 @@ static void suite_signal_and_condition_both_true(void)
     self.cpu = 0;
     self.allowed_cpus = _mk_mask(1);
     self.thread = &init_thread;
-    self.signal = (1ULL << SIGTERM);
+    self.signal = (1ULL << (SIGTERM - 1));
     mock_sched_current = &self;
 
     assert_eq(0, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
@@ -642,8 +642,8 @@ static void remote_clear_and_wake_on_unlock(spinlock_T *lock, int acquire)
         mock_lock_event_hook = NULL;
         task_t *self = mock_sched_current;
         /* Remote waker sees published abort_wait_signals and clears blocker + snapshot */
-        assert_true((self->abort_wait_signals & (1ULL << SIGTERM)) != 0);
-        self->signal |= (1ULL << SIGTERM);
+        assert_true((self->abort_wait_signals & (1ULL << (SIGTERM - 1))) != 0);
+        self->signal |= (1ULL << (SIGTERM - 1));
         uint64_t flags = spin_lock_irqsave(&task_list_lock);
         sched_unblock_blocked();
         spin_unlock_irqrestore(&task_list_lock, flags);
@@ -685,8 +685,8 @@ static void suite_ignored_signal_does_not_wake_or_eintr(void)
     blocked.pid = 33;
     blocked.cpu = 0;
     blocked.allowed_cpus = _mk_mask(1);
-    blocked.signal = (1ULL << SIGCHLD);
-    blocked.abort_wait_signals = (1ULL << SIGTERM);
+    blocked.signal = (1ULL << (SIGCHLD - 1));
+    blocked.abort_wait_signals = (1ULL << (SIGTERM - 1));
     blocked.blocker.type = BLOCKER_NANOSLEEP;
     blocked.blocker.check = check_cb;
     blocked.blocker.signal_can_wake = true;
@@ -756,15 +756,15 @@ static void suite_handler_and_default_fatal(void)
     t.sighand[SIGALRM].sa_handler = dummy_handler;
     uint64_t mask = signal_abort_mask(&t);
 
-    assert_true((mask & (1ULL << SIGALRM)) != 0);
-    assert_true((mask & (1ULL << SIGTERM)) != 0);
-    assert_true((mask & (1ULL << SIGINT)) != 0);
-    assert_true((mask & (1ULL << 0)) == 0);
+    assert_true((mask & (1ULL << (SIGALRM - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGINT - 1))) != 0);
+    assert_true((mask & SIG_BIT(SIGHUP)) != 0); /* bit 0 is SIGHUP */
 
-    __atomic_store_n(&t.signal, 1ULL << SIGALRM, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGALRM - 1)), __ATOMIC_RELAXED);
     assert_true(signal_wait_should_abort(&t));
     /* Must not clear pending signal bit. */
-    assert_eq(1ULL << SIGALRM, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(SIG_BIT(SIGALRM), __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
 }
 
 static void suite_pid1_special_case(void)
@@ -774,20 +774,20 @@ static void suite_pid1_special_case(void)
     init_user_task(&t, 1);
 
     uint64_t mask = signal_abort_mask(&t);
-    assert_true((mask & (1ULL << SIGTERM)) == 0);
-    assert_true((mask & (1ULL << SIGALRM)) == 0);
-    assert_true((mask & (1ULL << SIGINT)) == 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGALRM - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGINT - 1))) == 0);
 
-    __atomic_store_n(&t.signal, (1ULL << SIGTERM) | (1ULL << SIGALRM),
+    __atomic_store_n(&t.signal, (1ULL << (SIGTERM - 1)) | (1ULL << (SIGALRM - 1)),
                      __ATOMIC_RELAXED);
     assert_false(signal_wait_should_abort(&t));
 
     /* Explicit handler on PID 1 DOES abort */
     t.sighand[SIGUSR1].sa_handler = dummy_handler;
     mask = signal_abort_mask(&t);
-    assert_true((mask & (1ULL << SIGUSR1)) != 0);
+    assert_true((mask & (1ULL << (SIGUSR1 - 1))) != 0);
 
-    __atomic_store_n(&t.signal, 1ULL << SIGUSR1, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGUSR1 - 1)), __ATOMIC_RELAXED);
     assert_true(signal_wait_should_abort(&t));
 }
 
@@ -801,21 +801,21 @@ static void suite_default_and_explicit_ignore(void)
     t.sighand[SIGALRM].sa_handler = SIG_IGN;
     uint64_t mask = signal_abort_mask(&t);
 
-    assert_true((mask & (1ULL << SIGCHLD)) == 0);
-    assert_true((mask & (1ULL << SIGURG)) == 0);
-    assert_true((mask & (1ULL << SIGWINCH)) == 0);
-    assert_true((mask & (1ULL << SIGCONT)) == 0);
+    assert_true((mask & (1ULL << (SIGCHLD - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGURG - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGWINCH - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGCONT - 1))) == 0);
     /* Stop signals (SIGTSTP/SIGTTIN/SIGTTOU) DO abort waits under SIG_DFL. */
-    assert_true((mask & (1ULL << SIGTSTP)) != 0);
-    assert_true((mask & (1ULL << SIGTTIN)) != 0);
-    assert_true((mask & (1ULL << SIGTTOU)) != 0);
-    assert_true((mask & (1ULL << SIGTERM)) == 0);
-    assert_true((mask & (1ULL << SIGALRM)) == 0);
+    assert_true((mask & (1ULL << (SIGTSTP - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTTIN - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTTOU - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGALRM - 1))) == 0);
 
     __atomic_store_n(&t.signal,
-                     (1ULL << SIGCHLD) | (1ULL << SIGURG) |
-                     (1ULL << SIGWINCH) | (1ULL << SIGCONT) |
-                     (1ULL << SIGTERM) | (1ULL << SIGALRM),
+                     (1ULL << (SIGCHLD - 1)) | (1ULL << (SIGURG - 1)) |
+                     (1ULL << (SIGWINCH - 1)) | (1ULL << (SIGCONT - 1)) |
+                     (1ULL << (SIGTERM - 1)) | (1ULL << (SIGALRM - 1)),
                      __ATOMIC_RELAXED);
     assert_false(signal_wait_should_abort(&t));
 }
@@ -829,19 +829,19 @@ static void suite_blocked_and_adjacent_bits(void)
     /* Block SIGALRM (14 -> bit 13) */
     t.blocked = (1ULL << (SIGALRM - 1));
     uint64_t mask = signal_abort_mask(&t);
-    assert_true((mask & (1ULL << SIGALRM)) == 0);
-    assert_true((mask & (1ULL << SIGPIPE)) != 0);
-    assert_true((mask & (1ULL << SIGTERM)) != 0);
+    assert_true((mask & (1ULL << (SIGALRM - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGPIPE - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) != 0);
 
-    __atomic_store_n(&t.signal, 1ULL << SIGALRM, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGALRM - 1)), __ATOMIC_RELAXED);
     assert_false(signal_wait_should_abort(&t));
 
     /* Block ONLY adjacent bits (SIGALRM-1=13 -> bit 12, SIGALRM+1=15 -> bit 14) */
     t.blocked = (1ULL << (SIGALRM - 2)) | (1ULL << SIGALRM);
     mask = signal_abort_mask(&t);
-    assert_true((mask & (1ULL << SIGALRM)) != 0);
-    assert_true((mask & (1ULL << SIGPIPE)) == 0);
-    assert_true((mask & (1ULL << SIGTERM)) == 0);
+    assert_true((mask & (1ULL << (SIGALRM - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGPIPE - 1))) == 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) == 0);
     assert_true(signal_wait_should_abort(&t));
 }
 
@@ -853,14 +853,14 @@ static void suite_kill_and_stop_unblockable(void)
 
     t.blocked = ~0ULL;
     uint64_t mask = signal_abort_mask(&t);
-    assert_true((mask & (1ULL << SIGKILL)) != 0);
-    assert_true((mask & (1ULL << SIGSTOP)) != 0);
-    assert_true((mask & (1ULL << SIGTERM)) == 0);
+    assert_true((mask & (1ULL << (SIGKILL - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGSTOP - 1))) != 0);
+    assert_true((mask & (1ULL << (SIGTERM - 1))) == 0);
 
-    __atomic_store_n(&t.signal, 1ULL << SIGKILL, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGKILL - 1)), __ATOMIC_RELAXED);
     assert_true(signal_wait_should_abort(&t));
 
-    __atomic_store_n(&t.signal, 1ULL << SIGSTOP, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGSTOP - 1)), __ATOMIC_RELAXED);
     assert_true(signal_wait_should_abort(&t));
 }
 
@@ -901,7 +901,7 @@ static void suite_sig_zero_probe(void)
 
     /* Non-zero signal delivers and wakes interruptible target */
     assert_eq(0, task_send_signal(77, SIGTERM));
-    assert_eq(1ULL << SIGTERM, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(SIG_BIT(SIGTERM), __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
     assert_eq(TASK_RUNNING, t.state);
     assert_eq(1, mock_task_wake_calls);
 
@@ -922,15 +922,15 @@ static void suite_pending_fatal_rules(void)
 
     /* Default-ignored signals are not fatal */
     __atomic_store_n(&t.signal,
-                     (1ULL << SIGCHLD) | (1ULL << SIGURG) |
-                     (1ULL << SIGWINCH) | (1ULL << SIGCONT) |
-                     (1ULL << SIGTSTP) | (1ULL << SIGTTIN) |
-                     (1ULL << SIGTTOU),
+                     (1ULL << (SIGCHLD - 1)) | (1ULL << (SIGURG - 1)) |
+                     (1ULL << (SIGWINCH - 1)) | (1ULL << (SIGCONT - 1)) |
+                     (1ULL << (SIGTSTP - 1)) | (1ULL << (SIGTTIN - 1)) |
+                     (1ULL << (SIGTTOU - 1)),
                      __ATOMIC_RELAXED);
     assert_false(signal_pending_fatal());
 
     /* Caught or explicitly ignored SIGTERM is not fatal */
-    __atomic_store_n(&t.signal, 1ULL << SIGTERM, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGTERM - 1)), __ATOMIC_RELAXED);
     t.sighand[SIGTERM].sa_handler = dummy_handler;
     assert_false(signal_pending_fatal());
     t.sighand[SIGTERM].sa_handler = SIG_IGN;
@@ -940,24 +940,24 @@ static void suite_pending_fatal_rules(void)
     t.sighand[SIGTERM].sa_handler = SIG_DFL;
     assert_true(signal_pending_fatal());
     /* Must not clear pending signal bit */
-    assert_eq(1ULL << SIGTERM, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(SIG_BIT(SIGTERM), __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
 
     t.blocked = (1ULL << (SIGTERM - 1));
     assert_false(signal_pending_fatal());
 
     /* SIGKILL and SIGSTOP ignore blocked mask */
     t.blocked = ~0ULL;
-    __atomic_store_n(&t.signal, 1ULL << SIGKILL, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGKILL - 1)), __ATOMIC_RELAXED);
     assert_true(signal_pending_fatal());
     /* SIGSTOP is a stop signal (aborts waits, not fatal). */
-    __atomic_store_n(&t.signal, 1ULL << SIGSTOP, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGSTOP - 1)), __ATOMIC_RELAXED);
     assert_false(signal_pending_fatal());
     assert_true(signal_wait_should_abort(&t));
 
     /* PID 1 is immune to SIG_DFL fatal signals */
     t.pid = 1;
     t.blocked = 0;
-    __atomic_store_n(&t.signal, (1ULL << SIGTERM) | (1ULL << SIGKILL),
+    __atomic_store_n(&t.signal, (1ULL << (SIGTERM - 1)) | (1ULL << (SIGKILL - 1)),
                      __ATOMIC_RELAXED);
     assert_false(signal_pending_fatal());
 
@@ -982,13 +982,13 @@ static void suite_dequeue_priority_and_states(void)
     t.sighand[SIGHUP].sa_handler = dummy_handler;
     t.sighand[SIGHUP].sa_restorer = dummy_restorer;
     t.blocked = ~0ULL; /* SIGKILL is unblockable */
-    __atomic_store_n(&t.signal, (1ULL << SIGHUP) | (1ULL << SIGKILL),
+    __atomic_store_n(&t.signal, (1ULL << (SIGHUP - 1)) | (1ULL << (SIGKILL - 1)),
                      __ATOMIC_RELAXED);
     act = signal_dequeue_action(&t);
     assert_eq(SIGNAL_ACTION_TERMINATE, act.kind);
     assert_eq(SIGKILL, act.sig);
     /* SIGKILL bit cleared, SIGHUP remains pending */
-    assert_eq(1ULL << SIGHUP, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(SIG_BIT(SIGHUP), __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
 
     /* Lowest-numbered unblocked signal wins when SIGKILL not pending;
      * SIG_IGN and default-ignored SIG_DFL are consumed transparently. */
@@ -1000,8 +1000,8 @@ static void suite_dequeue_priority_and_states(void)
                                  (1ULL << (SIGKILL - 1)) |
                                  (1ULL << (SIGSTOP - 1));
     __atomic_store_n(&t.signal,
-                     (1ULL << SIGINT) | (1ULL << SIGCHLD) |
-                     (1ULL << SIGUSR1) | (1ULL << SIGTERM),
+                     (1ULL << (SIGINT - 1)) | (1ULL << (SIGCHLD - 1)) |
+                     (1ULL << (SIGUSR1 - 1)) | (1ULL << (SIGTERM - 1)),
                      __ATOMIC_RELAXED);
     act = signal_dequeue_action(&t);
     assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
@@ -1010,12 +1010,12 @@ static void suite_dequeue_priority_and_states(void)
     assert_true(act.restorer == dummy_restorer);
     /* SIGINT (SIG_IGN) cleared, SIGCHLD > SIGUSR1 not yet scanned,
      * SIGUSR1 pending bit preserved until signal_commit_handler(). */
-    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGINT)) == 0);
-    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGUSR1)) != 0);
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << (SIGINT - 1))) == 0);
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << (SIGUSR1 - 1))) != 0);
 
     /* Commit masks SIGUSR1 + sa_mask, strips SIGKILL/SIGSTOP, clears pending bit */
-    signal_commit_handler(&t, act.sig, act.sa_mask);
-    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGUSR1)) == 0);
+    signal_commit_handler(&t, &act);
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << (SIGUSR1 - 1))) == 0);
     assert_true((t.blocked & (1ULL << (SIGUSR1 - 1))) != 0);
     assert_true((t.blocked & (1ULL << (SIGUSR2 - 1))) != 0);
     assert_true((t.blocked & (1ULL << (SIGKILL - 1))) == 0);
@@ -1025,7 +1025,7 @@ static void suite_dequeue_priority_and_states(void)
     init_user_task(&t, 42);
     t.sighand[SIGUSR1].sa_handler = dummy_handler;
     t.sighand[SIGUSR1].sa_restorer = NULL;
-    __atomic_store_n(&t.signal, 1ULL << SIGUSR1, __ATOMIC_RELAXED);
+    __atomic_store_n(&t.signal, (1ULL << (SIGUSR1 - 1)), __ATOMIC_RELAXED);
     act = signal_dequeue_action(&t);
     assert_eq(SIGNAL_ACTION_NO_RESTORER, act.kind);
     assert_eq(SIGUSR1, act.sig);
@@ -1038,15 +1038,15 @@ static void suite_dequeue_priority_and_states(void)
     t.sighand[SIGUSR2].sa_handler = dummy_handler;
     t.sighand[SIGUSR2].sa_restorer = dummy_restorer;
     __atomic_store_n(&t.signal,
-                     (1ULL << SIGTERM) | (1ULL << SIGUSR1) | (1ULL << SIGUSR2),
+                     (1ULL << (SIGTERM - 1)) | (1ULL << (SIGUSR1 - 1)) | (1ULL << (SIGUSR2 - 1)),
                      __ATOMIC_RELAXED);
     act = signal_dequeue_action(&t);
     assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
     assert_eq(SIGUSR2, act.sig);
     /* SIGUSR1 (10) cleared; SIGUSR2 (12) pending until commit; SIGTERM (15) not yet scanned. */
-    assert_eq((1ULL << SIGUSR2) | (1ULL << SIGTERM),
+    assert_eq((1ULL << (SIGUSR2 - 1)) | (1ULL << (SIGTERM - 1)),
               __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
-    signal_commit_handler(&t, act.sig, act.sa_mask);
+    signal_commit_handler(&t, &act);
     /* Next dequeue consumes PID 1's SIG_DFL SIGTERM and returns NONE. */
     act = signal_dequeue_action(&t);
     assert_eq(SIGNAL_ACTION_NONE, act.kind);
@@ -1062,17 +1062,17 @@ static void suite_clear_ignored(void)
     t.sighand[SIGUSR1].sa_handler = dummy_handler;
     t.sighand[SIGUSR1].sa_restorer = dummy_restorer;
     __atomic_store_n(&t.signal,
-                     (1ULL << SIGINT) | (1ULL << SIGCHLD) |
-                     (1ULL << SIGTERM) | (1ULL << SIGUSR1),
+                     (1ULL << (SIGINT - 1)) | (1ULL << (SIGCHLD - 1)) |
+                     (1ULL << (SIGTERM - 1)) | (1ULL << (SIGUSR1 - 1)),
                      __ATOMIC_RELAXED);
     signal_clear_ignored(&t);
-    assert_eq((1ULL << SIGTERM) | (1ULL << SIGUSR1),
+    assert_eq((1ULL << (SIGTERM - 1)) | (1ULL << (SIGUSR1 - 1)),
               __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
 
     /* PID 1 clears SIG_DFL fatal too */
     t.pid = 1;
     signal_clear_ignored(&t);
-    assert_eq(1ULL << SIGUSR1, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(SIG_BIT(SIGUSR1), __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
 }
 
 
@@ -1101,6 +1101,137 @@ HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_kill_and_stop_unblockable, swr_setup, sui
 HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_sig_zero_probe, swr_setup, suite_sig_zero_probe, swr_teardown);
 HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_pending_fatal_rules, swr_setup, suite_pending_fatal_rules, swr_teardown);
 HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_dequeue_priority_and_states, swr_setup, suite_dequeue_priority_and_states, swr_teardown);
+
+static void suite_rt_sigqueue_fifo_and_priority(void)
+{
+    printf("\n  == RT signal FIFO, priority, coalescing, and overflow ==\n");
+
+    task_t t;
+    memset(&t, 0, sizeof(t)); t.pid = 42; spin_init(&t.sigq_lock);
+    t.sighand[SIGRTMIN_KERNEL + 2].sa_handler = (void (*)(int))0x402000;
+    t.sighand[SIGRTMIN_KERNEL + 2].sa_flags = SA_SIGINFO;
+    t.sighand[SIGRTMIN_KERNEL + 2].sa_restorer = (void (*)(void))0x400100;
+    t.sighand[SIGRTMIN_KERNEL + 5].sa_handler = (void (*)(int))0x405000;
+    t.sighand[SIGRTMIN_KERNEL + 5].sa_flags = SA_SIGINFO;
+    t.sighand[SIGRTMIN_KERNEL + 5].sa_restorer = (void (*)(void))0x400100;
+    t.sighand[SIGUSR1].sa_handler = (void (*)(int))0x401000;
+    t.sighand[SIGUSR1].sa_flags = SA_SIGINFO;
+    t.sighand[SIGUSR1].sa_restorer = (void (*)(void))0x400100;
+
+    /* Queue higher RT signal first, then 3 instances of lower RT signal */
+    signal_info_t info5 = { .si_code = SI_QUEUE, .sender_pid = 100, .sender_uid = 0, .sigval_raw = 555 };
+    assert_eq(0, sched_signal_post_info_locked(&t, SIGRTMIN_KERNEL + 5, &info5));
+
+    for (uint64_t v = 10; v <= 30; v += 10) {
+        signal_info_t info2 = { .si_code = SI_QUEUE, .sender_pid = 101, .sender_uid = 0, .sigval_raw = v };
+        assert_eq(0, sched_signal_post_info_locked(&t, SIGRTMIN_KERNEL + 2, &info2));
+    }
+
+    /* Standard signal coalescing: queue SIGUSR1 twice, only first payload kept */
+    signal_info_t u1 = { .si_code = SI_QUEUE, .sender_pid = 200, .sender_uid = 0, .sigval_raw = 0x1111 };
+    signal_info_t u2 = { .si_code = SI_QUEUE, .sender_pid = 201, .sender_uid = 0, .sigval_raw = 0x2222 };
+    assert_eq(0, sched_signal_post_info_locked(&t, SIGUSR1, &u1));
+    assert_eq(0, sched_signal_post_info_locked(&t, SIGUSR1, &u2));
+
+    /* Lowest signal number delivered first: SIGUSR1 (10) < RT+2 (34) < RT+5 (37) */
+    struct signal_delivery_action act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGUSR1, act.sig);
+    assert_eq(SI_QUEUE, act.si_code);
+    assert_eq(200, act.sender_pid);
+    assert_eq(0x1111ULL, act.sigval_raw);
+    signal_commit_handler(&t, &act);
+    /* Coalesced: SIGUSR1 bit must now be clear */
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & SIG_BIT(SIGUSR1)) == 0);
+    t.blocked = 0;
+
+    /* Next: 3 instances of RT+2 in strict FIFO order 10, 20, 30 */
+    for (uint64_t expected = 10; expected <= 30; expected += 10) {
+        act = signal_dequeue_action(&t);
+        assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+        assert_eq(SIGRTMIN_KERNEL + 2, act.sig);
+        assert_eq(expected, act.sigval_raw);
+        assert_eq(101, act.sender_pid);
+        signal_commit_handler(&t, &act);
+        if (expected < 30) {
+            /* Bit stays set while more queued entries remain */
+            assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & SIG_BIT(SIGRTMIN_KERNEL + 2)) != 0);
+        } else {
+            assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & SIG_BIT(SIGRTMIN_KERNEL + 2)) == 0);
+        }
+        t.blocked = 0;
+    }
+
+    /* Finally: RT+5 */
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGRTMIN_KERNEL + 5, act.sig);
+    assert_eq(555ULL, act.sigval_raw);
+    signal_commit_handler(&t, &act);
+    assert_eq(0ULL, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    t.blocked = 0;
+
+    /* Overflow test: 32 RT sigqueue entries succeed, 33rd returns -EAGAIN */
+    for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+        signal_info_t ov = { .si_code = SI_QUEUE, .sender_pid = 300, .sender_uid = 0, .sigval_raw = (uint64_t)i };
+        assert_eq(0, sched_signal_post_info_locked(&t, SIGRTMIN_KERNEL + 2, &ov));
+    }
+    signal_info_t ov_extra = { .si_code = SI_QUEUE, .sender_pid = 300, .sender_uid = 0, .sigval_raw = 999 };
+    assert_eq(-EAGAIN, sched_signal_post_info_locked(&t, SIGRTMIN_KERNEL + 2, &ov_extra));
+}
+
+static void suite_sa_nodefer_resethand_and_restartable(void)
+{
+    printf("\n  == SA_NODEFER, SA_RESETHAND, and syscall_is_restartable ==\n");
+
+    task_t t;
+    memset(&t, 0, sizeof(t)); t.pid = 43; spin_init(&t.sigq_lock);
+
+    /* SA_NODEFER: delivering SIGUSR1 must NOT add SIG_BIT(SIGUSR1) to t.blocked */
+    t.sighand[SIGUSR1].sa_handler = (void (*)(int))0x401000;
+    t.sighand[SIGUSR1].sa_flags = SA_NODEFER;
+    t.sighand[SIGUSR1].sa_restorer = (void (*)(void))0x400100;
+    t.sighand[SIGUSR1].sa_mask = SIG_BIT(SIGUSR2);
+    __atomic_store_n(&t.signal, SIG_BIT(SIGUSR1), __ATOMIC_RELAXED);
+
+    struct signal_delivery_action act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGUSR1, act.sig);
+    signal_commit_handler(&t, &act);
+    assert_true((t.blocked & SIG_BIT(SIGUSR1)) == 0);
+    assert_true((t.blocked & SIG_BIT(SIGUSR2)) != 0);
+
+    /* SA_RESETHAND: handler resets to SIG_DFL and SA_RESETHAND flag cleared */
+    t.blocked = 0;
+    t.sighand[SIGUSR2].sa_handler = (void (*)(int))0x402000;
+    t.sighand[SIGUSR2].sa_flags = SA_RESETHAND;
+    t.sighand[SIGUSR2].sa_restorer = (void (*)(void))0x400100;
+    __atomic_store_n(&t.signal, SIG_BIT(SIGUSR2), __ATOMIC_RELAXED);
+
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGUSR2, act.sig);
+    signal_commit_handler(&t, &act);
+    assert_eq((uintptr_t)SIG_DFL, (uintptr_t)t.sighand[SIGUSR2].sa_handler);
+    assert_true((t.sighand[SIGUSR2].sa_flags & SA_RESETHAND) == 0);
+
+    /* syscall_is_restartable classification */
+    assert_true(syscall_is_restartable(SYS_read, 0, 0));
+    assert_true(syscall_is_restartable(SYS_write, 0, 0));
+    assert_true(syscall_is_restartable(SYS_waitpid, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_nanosleep, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_poll, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_ppoll, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_select, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_pselect6, 0, 0));
+    assert_true(!syscall_is_restartable(SYS_kevent, 0, 0));
+    assert_true(syscall_is_restartable(SYS_futex, 0 /* FUTEX_WAIT */, 0));
+    assert_true(!syscall_is_restartable(SYS_futex, 0 /* FUTEX_WAIT */, 1000));
+    assert_true(!syscall_is_restartable(SYS_futex, 1 /* FUTEX_WAKE */, 0));
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_clear_ignored, swr_setup, suite_clear_ignored, swr_teardown);
+HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_rt_sigqueue_fifo_and_priority, swr_setup, suite_rt_sigqueue_fifo_and_priority, swr_teardown);
+HOST_CASE(HOSTTEST_SUITE_ID, swr_suite_sa_nodefer_resethand_and_restartable, swr_setup, suite_sa_nodefer_resethand_and_restartable, swr_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

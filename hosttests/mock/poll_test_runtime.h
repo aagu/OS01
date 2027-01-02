@@ -53,7 +53,23 @@ typedef struct task_struct {
     bool wait_stop_pending;
     bool wait_cont_pending;
     uint32_t cont_seq;
+    spinlock_T sigq_lock;
+    uint32_t   sigq_seq;
+    struct sigqueue_entry {
+        uint8_t  used;
+        uint8_t  sig;
+        int16_t  si_code;
+        int32_t  sender_pid;
+        uint32_t sender_uid;
+        uint32_t seq;
+        uint64_t sigval_raw;
+    } sigq[32];
+    bool     syscall_restart_pending;
+    uint64_t syscall_restart_nr;
+    uint64_t syscall_restart_arg0;
 } task_t;
+#define OS01_SIGQUEUE_MAX 32
+typedef struct sigqueue_entry sigqueue_entry_t;
 
 typedef struct {
     task_t task;

@@ -469,7 +469,7 @@ static void suite_orphan_exit_handoff_with_init(void)
     assert_true(g_wait_cb_tl_held);
     assert_eq(0, g_wait_cb_rq_held);
     assert_eq(0, (int)g_wait_cb_child_on_cpu);
-    assert_true((g_wait_cb_signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((g_wait_cb_signal & (1ULL << (SIGCHLD - 1))) != 0);
     assert_eq(1, mock_enqueue_calls);
     assert_eq(TASK_RUNNING, (int)g_init_task.state);
     assert_eq(BLOCKER_NONE, g_init_task.blocker.type);
@@ -517,10 +517,10 @@ static void suite_orphan_exit_handoff_with_init(void)
     assert_eq(1, g_wait_cb_calls);
     assert_true(g_wait_cb_tl_held);
     assert_eq(0, g_wait_cb_rq_held);
-    assert_true((g_wait_cb_signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((g_wait_cb_signal & (1ULL << (SIGCHLD - 1))) != 0);
     assert_eq(1, mock_enqueue_calls);
     assert_eq(BLOCKER_WAITPID, g_parent_task.blocker.type);
-    assert_true((g_parent_task.signal & (1ULL << SIGCHLD)) == 0);
+    assert_true((g_parent_task.signal & (1ULL << (SIGCHLD - 1))) == 0);
     assert_eq(0, spy_kfree_calls);
     assert_true(sched_self_reap_stack_count() == self_reap_before);
     list_init(&init_task_union.task.list);
@@ -556,7 +556,7 @@ static void suite_orphan_exit_handoff_with_init(void)
     assert_eq(0, (int)g_child_task.on_cpu);
     assert_eq(0, g_wait_cb_calls); /* init was NOT parent yet */
     assert_eq(BLOCKER_WAITPID, g_parent_task.blocker.type); /* unrelated false cb preserved */
-    assert_true((g_parent_task.signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((g_parent_task.signal & (1ULL << (SIGCHLD - 1))) != 0);
 
     g_parent_task.signal = 0;
     task_publish_process_exit(&g_parent_task, 0, &g_parent_reap_head);
@@ -567,12 +567,12 @@ static void suite_orphan_exit_handoff_with_init(void)
     assert_eq(1, g_wait_cb_calls);
     assert_true(g_wait_cb_tl_held);
     assert_eq(0, g_wait_cb_rq_held);
-    assert_true((g_wait_cb_signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((g_wait_cb_signal & (1ULL << (SIGCHLD - 1))) != 0);
     assert_eq(1, mock_enqueue_calls);
     assert_eq(TASK_RUNNING, (int)g_init_task.state);
     assert_eq(BLOCKER_NONE, g_init_task.blocker.type);
     assert_eq(BLOCKER_WAITPID, g_parent_task.blocker.type);
-    assert_true((g_parent_task.signal & (1ULL << SIGCHLD)) == 0);
+    assert_true((g_parent_task.signal & (1ULL << (SIGCHLD - 1))) == 0);
     assert_eq(0, spy_kfree_calls);
     assert_true(sched_self_reap_stack_count() == self_reap_before);
     list_init(&init_task_union.task.list);

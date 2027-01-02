@@ -22,6 +22,8 @@ int64_t sys_native_wait4(syscall_ctx_t *ctx);
 int64_t sys_native_exec(syscall_ctx_t *ctx);
 int64_t sys_native_kill(syscall_ctx_t *ctx);
 int64_t sys_native_signal(syscall_ctx_t *ctx);
+int64_t sys_native_sigaction(syscall_ctx_t *ctx);
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx);
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx);
 int64_t sys_native_sigreturn(syscall_ctx_t *ctx);
 int64_t sys_native_getpid(syscall_ctx_t *ctx);
@@ -42,7 +44,7 @@ int64_t sys_native_tgkill(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_clock_settime + 1] = {
+static const syscall_entry_t syscall_table[SYS_sigqueue + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -85,6 +87,8 @@ static const syscall_entry_t syscall_table[SYS_clock_settime + 1] = {
     [SYS_nanosleep] = { sys_time_dispatch, "nanosleep" },
     [SYS_times] = { sys_time_dispatch, "times" },
     [SYS_clock_settime] = { sys_native_clock_settime, "clock_settime" },
+    [SYS_sigaction] = { sys_native_sigaction, "sigaction" },
+    [SYS_sigqueue] = { sys_native_sigqueue, "sigqueue" },
     [SYS_alarm] = { sys_time_dispatch, "alarm" },
     [SYS_setitimer] = { sys_time_dispatch, "setitimer" },
     [SYS_getitimer] = { sys_time_dispatch, "getitimer" },

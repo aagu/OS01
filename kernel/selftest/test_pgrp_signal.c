@@ -1,6 +1,7 @@
 #if defined(OS01_SELFTEST)
 
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <core/printk.h>
 #include <arch/irq.h>
 #include <errno.h>
@@ -19,7 +20,7 @@ static uint64_t pgrp_thread_fn(uint64_t arg) {
     pgrp_thread_pid = current->pid;
     for (;;) {
         uint64_t flags = spin_lock_irqsave(&task_list_lock);
-        if ((current->signal & (1ULL << SIGUSR1)) ||
+        if ((current->signal & SIG_BIT(SIGUSR1)) ||
             __atomic_load_n(&pgrp_thread_release, __ATOMIC_ACQUIRE)) {
             spin_unlock_irqrestore(&task_list_lock, flags);
             break;
@@ -96,7 +97,7 @@ int test_pgrp_signal(void)
     t->pgrp = t->pid;
     spin_unlock_irqrestore(&task_list_lock, f1);
 
-    int prev_signal = (int)(t->signal & (1ULL << SIGUSR1));
+    int prev_signal = (int)(t->signal & SIG_BIT(SIGUSR1));
     int64_t prev_state = t->state;  // v4 fix E3: volatile int64_t, not enum
 
     // Assertion 1: signal_pgrp(0, ...) is silent no-op (returns 0)
@@ -118,7 +119,7 @@ int test_pgrp_signal(void)
     }
 
     // Assertion 4: SIGUSR1 bit set on target's signal field
-    if ((t->signal & (1ULL << SIGUSR1)) == 0 || prev_signal != 0) {
+    if ((t->signal & SIG_BIT(SIGUSR1)) == 0 || prev_signal != 0) {
         serial_printk("[selftest] test_pgrp_signal: FAIL: SIGUSR1 bit not set (prev=%d cur=%llx)\n",
                       prev_signal, (unsigned long long)t->signal);
         goto out;
@@ -137,7 +138,7 @@ out:;
     // Wake failed fixtures too, then let the worker restore PF_KTHREAD.
     uint64_t cleanup_flags = spin_lock_irqsave(&task_list_lock);
     __atomic_store_n(&pgrp_thread_release, 1, __ATOMIC_RELEASE);
-    t->signal |= (1ULL << SIGUSR1);
+    t->signal |= (int64_t)SIG_BIT(SIGUSR1);
     task_wake(t);
     spin_unlock_irqrestore(&task_list_lock, cleanup_flags);
     if (!pgrp_wait_restored()) {
@@ -156,7 +157,7 @@ out:;
     }
     cleanup_flags = spin_lock_irqsave(&task_list_lock);
     __atomic_store_n(&pgrp_thread_release, 1, __ATOMIC_RELEASE);
-    t->signal |= (1ULL << SIGUSR1);
+    t->signal |= (int64_t)SIG_BIT(SIGUSR1);
     task_wake(t);
     spin_unlock_irqrestore(&task_list_lock, cleanup_flags);
     __atomic_store_n(&pgrp_abort_go, 1, __ATOMIC_RELEASE);

@@ -112,6 +112,18 @@ int64_t sys_native_signal(syscall_ctx_t *ctx)
     return NATIVE_SIGNAL_MARK;
 }
 
+int64_t sys_native_sigaction(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return 104104;
+}
+
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return 105105;
+}
+
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx)
 {
     received = ctx;
@@ -470,3 +482,5 @@ static void case_syscall_dispatch_table(void)
 HOST_CASE(syscall_dispatch, syscall_dispatch_table, NULL, case_syscall_dispatch_table, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
+
+int64_t task_send_signal_info(int64_t pid, int sig, const void *info) { (void)pid; (void)sig; (void)info; return -38; }

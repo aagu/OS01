@@ -85,7 +85,7 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f)
 #define TASK_COMM_LEN 64
 #define TASK_CMDLINE_LEN 256
 #ifndef NSIG
-#define NSIG 32
+#define NSIG 65
 #endif
 #ifndef SIG_DFL
 #define SIG_DFL ((void (*)(int))0)

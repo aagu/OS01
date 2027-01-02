@@ -129,6 +129,8 @@ int64_t sys_native_wait4(syscall_ctx_t *ctx)         { (void)ctx; return -EBADF;
 int64_t sys_native_exec(syscall_ctx_t *ctx)          { (void)ctx; return -EBADF; }
 int64_t sys_native_kill(syscall_ctx_t *ctx)          { (void)ctx; return -EBADF; }
 int64_t sys_native_signal(syscall_ctx_t *ctx)        { (void)ctx; return -EBADF; }
+int64_t sys_native_sigaction(syscall_ctx_t *ctx)     { (void)ctx; return -EBADF; }
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx)      { (void)ctx; return -EBADF; }
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx)   { (void)ctx; return -EBADF; }
 int64_t sys_native_sigreturn(syscall_ctx_t *ctx)     { (void)ctx; return -EBADF; }
 int64_t sys_native_getpid(syscall_ctx_t *ctx)        { (void)ctx; return -EBADF; }
@@ -150,3 +152,5 @@ int64_t sched_clone_thread(const struct os01_thread_create_args *args,
     (void)args; (void)arch_frame; (void)parent_tid_ptr; (void)child_tid_ptr; (void)set_tls;
     return -ENOSYS;
 }
+
+int64_t task_send_signal_info(int64_t pid, int sig, const void *info) { (void)pid; (void)sig; (void)info; return -38; }

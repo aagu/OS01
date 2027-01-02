@@ -74,7 +74,7 @@ void kthread_yield(void);
 #define TASK_STOPPED       (1 << 4)
 #define BLOCKER_NONE  0
 #define BLOCKER_WAITPID 1
-#define NSIG          32
+#define NSIG          65
 #define SIGHUP        1
 #define SIGKILL       9
 #define SIGSTOP       19
@@ -159,6 +159,9 @@ typedef struct {
  * and compares against current; kthread_alloc_and_publish() touches the
  * identity/metadata/affinity/publication fields below. */
 struct thread_group;
+#ifndef OS01_HOST_SPINLOCK_T_PROVIDED
+typedef struct { unsigned long lock; } spinlock_T;
+#endif
 typedef struct task_struct {
     list_t list;
     volatile int64_t state;
@@ -176,6 +179,20 @@ typedef struct task_struct {
     int64_t signal;
     int64_t blocked;
     uint64_t kq_sig_interest;
+    spinlock_T sigq_lock;
+    uint32_t   sigq_seq;
+    struct sigqueue_entry {
+        uint8_t  used;
+        uint8_t  sig;
+        int16_t  si_code;
+        int32_t  sender_pid;
+        uint32_t sender_uid;
+        uint32_t seq;
+        uint64_t sigval_raw;
+    } sigq[32];
+    bool     syscall_restart_pending;
+    uint64_t syscall_restart_nr;
+    uint64_t syscall_restart_arg0;
     int64_t priority;
     int64_t exit_code;
     uint64_t addr_limit;
@@ -215,6 +232,9 @@ typedef struct task_struct {
 } task_t;
 
 #define KERNEL_SCHED_SIGNAL_H
+#ifndef SIG_BIT
+#define SIG_BIT(sig) (1ULL << ((unsigned)((sig) - 1)))
+#endif
 static inline uint64_t signal_abort_mask(const struct task_struct *owner)
 {
     (void)owner;
@@ -223,7 +243,7 @@ static inline uint64_t signal_abort_mask(const struct task_struct *owner)
 static inline void sched_signal_post_locked(task_t *t, int sig)
 {
     if (t && sig >= 1 && sig < NSIG) {
-        t->signal |= (1LL << sig);
+        t->signal |= (1LL << (sig - 1));
     }
 }
 
@@ -237,7 +257,6 @@ union task_union {
  * TU gets the identical (layout-compatible) copy here. */
 #ifndef OS01_HOST_SPINLOCK_T_PROVIDED
 #define OS01_HOST_SPINLOCK_T_PROVIDED
-typedef struct { unsigned long lock; } spinlock_T;
 #ifndef SPINLOCK_INIT
 #define SPINLOCK_INIT { .lock = 1UL }
 #endif

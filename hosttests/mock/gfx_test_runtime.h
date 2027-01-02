@@ -124,9 +124,7 @@ static inline bool signal_wait_should_abort(const task_t *owner)
     if (!pending)
         return false;
     for (int sig = 1; sig < 32; sig++) {
-        /* pending uses bit N for signal N (see task.h comment); only
-         * `blocked` is 1-based. */
-        if (!((pending >> sig) & 1))
+        if (!((pending >> (sig - 1)) & 1))
             continue;
         if (sig != SIGKILL && sig != SIGSTOP &&
             (owner->blocked & (1ULL << (sig - 1))))

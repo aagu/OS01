@@ -30,6 +30,7 @@ void test_aarch64_user_runtime_run(void)
 #include <memory/pmm.h>
 #include <sched/internal.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <selftest/aarch64_sched_observer.h>
 #include <selftest/aarch64_scheduler.h>
 #include <selftest/aarch64_user_runtime.h>
@@ -247,7 +248,7 @@ void aarch64_user_runtime_test_timer_eoi(uint32_t intid, struct pt_regs *regs)
         __atomic_load_n(&g_a_edit_paused, __ATOMIC_ACQUIRE) != 0 &&
         __atomic_load_n(&g_b_sig_injected, __ATOMIC_ACQUIRE) == 0) {
         __atomic_store_n(&g_b_sig_injected, 1, __ATOMIC_RELEASE);
-        __atomic_fetch_or(&cur->signal, (1ULL << URT_SIGUSR1), __ATOMIC_RELEASE);
+        __atomic_fetch_or(&cur->signal, (int64_t)SIG_BIT(URT_SIGUSR1), __ATOMIC_RELEASE);
     }
 #endif
 }

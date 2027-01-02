@@ -334,6 +334,12 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     tsk->signal     = 0;
     tsk->blocked    = current->blocked;
     tsk->kq_sig_interest = 0;
+    spin_init(&tsk->sigq_lock);
+    tsk->sigq_seq   = 0;
+    memset(tsk->sigq, 0, sizeof(tsk->sigq));
+    tsk->syscall_restart_pending = false;
+    tsk->syscall_restart_nr = 0;
+    tsk->syscall_restart_arg0 = 0;
     tsk->exit_code  = 0;
     tsk->cpu        = cpu;
 

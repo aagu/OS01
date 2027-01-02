@@ -151,7 +151,7 @@ void sched_signal_post_locked(task_t *target, int sig)
 {
     if (!target || sig <= 0 || sig >= NSIG)
         return;
-    __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
+    __atomic_fetch_or(&target->signal, (1ULL << (sig - 1)), __ATOMIC_RELEASE);
     if (target->state == TASK_INTERRUPTIBLE)
         task_wake(target);
 }
@@ -823,8 +823,8 @@ static void test_sys_native_signal_syscalls(void)
     assert_eq(0ULL, (uint64_t)g_parent.signal);
     assert_eq(0ULL, (uint64_t)t_init.signal);
     assert_eq(0ULL, (uint64_t)t_kth.signal);
-    assert_eq(1ULL << SIGUSR1, (uint64_t)t_sleep.signal);
-    assert_eq(1ULL << SIGUSR1, (uint64_t)t_run.signal);
+    assert_eq(1ULL << (SIGUSR1 - 1), (uint64_t)t_sleep.signal);
+    assert_eq(1ULL << (SIGUSR1 - 1), (uint64_t)t_run.signal);
     assert_eq(1, g_wake_calls);
     assert_eq(TASK_RUNNING, t_sleep.state);
 
@@ -971,3 +971,5 @@ HOST_CASE(waitpid, test_sys_native_exec, NULL, test_sys_native_exec, NULL);
 HOST_CASE(waitpid, test_sys_native_signal_syscalls, NULL, test_sys_native_signal_syscalls, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
+
+int64_t task_send_signal_info(int64_t pid, int sig, const void *info) { (void)info; return task_send_signal(pid, sig); }
