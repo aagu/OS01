@@ -551,6 +551,82 @@ static void test_stable_run_resets_backoff(void)
 HOST_CASE(sched_wait_futex_suite, test_exponential_backoff_and_cap, NULL, test_exponential_backoff_and_cap, NULL);
 HOST_CASE(sched_wait_futex_suite, test_stable_run_resets_backoff, NULL, test_stable_run_resets_backoff, NULL);
 
+#include "../../user/init_inittab.h"
+
+static void write_dropin_file(const char *path, const char *content)
+{
+    FILE *fp = fopen(path, "w");
+    assert_true(fp != NULL);
+    fputs(content, fp);
+    fclose(fp);
+}
+
+static void test_init_inittab_dropin(void)
+{
+    char tmpdir[] = "/tmp/os01_inittab_d_XXXXXX";
+    assert_true(mkdtemp(tmpdir) != NULL);
+
+    char dpath[256], fpath[256], sub[256], p[320];
+    snprintf(dpath, sizeof(dpath), "%s/inittab.d", tmpdir);
+    snprintf(fpath, sizeof(fpath), "%s/inittab", tmpdir);
+    assert_eq(0, mkdir(dpath, 0755));
+
+    /* Hidden dotfile and subdirectory must be skipped */
+    snprintf(p, sizeof(p), "%s/.ignored.conf", dpath);
+    write_dropin_file(p, "hidden:once:/bin/bad\n");
+    snprintf(sub, sizeof(sub), "%s/subdir", dpath);
+    assert_eq(0, mkdir(sub, 0755));
+
+    /* Drop-ins loaded in lexicographical order; 50-console overrides 10-tty1 */
+    snprintf(p, sizeof(p), "%s/10-tty1.conf", dpath);
+    write_dropin_file(p, "# base shell\ntty1:respawn:/bin/busybox ash\n");
+    snprintf(p, sizeof(p), "%s/20-fand.conf", dpath);
+    write_dropin_file(p, "fand:once:/bin/fand --wait-sec 5\n");
+    snprintf(p, sizeof(p), "%s/30-dropbear.conf", dpath);
+    write_dropin_file(p, "dropbear_dir:sysinit:/bin/mkdir /etc/dropbear\n"
+                         "sshd:once:/bin/setsid /bin/dropbear -R -F\n");
+    snprintf(p, sizeof(p), "%s/50-console.conf", dpath);
+    write_dropin_file(p, "tty1:respawn:/bin/console\n");
+
+    struct init_action acts[INIT_MAX_ACTIONS];
+    int count = 0;
+    init_load_inittab(dpath, fpath, acts, &count, INIT_MAX_ACTIONS);
+    assert_eq(4, count);
+    assert_eq(0, strcmp(acts[0].tty, "tty1"));
+    assert_eq(ACT_RESPAWN, acts[0].action);
+    assert_eq(0, strcmp(acts[0].process, "/bin/console"));
+    assert_eq(0, strcmp(acts[1].tty, "fand"));
+    assert_eq(ACT_ONCE, acts[1].action);
+    assert_eq(0, strcmp(acts[1].process, "/bin/fand --wait-sec 5"));
+    assert_eq(0, strcmp(acts[2].tty, "dropbear_dir"));
+    assert_eq(ACT_SYSINIT, acts[2].action);
+    assert_eq(0, strcmp(acts[3].tty, "sshd"));
+    assert_eq(ACT_ONCE, acts[3].action);
+
+    /* Explicit /etc/inittab overrides matching id and appends anonymous actions */
+    write_dropin_file(fpath, "tty1:respawn:/bin/busybox ash\n:respawn:/bin/flap\n");
+    count = 0;
+    init_load_inittab(dpath, fpath, acts, &count, INIT_MAX_ACTIONS);
+    assert_eq(5, count);
+    assert_eq(0, strcmp(acts[0].tty, "tty1"));
+    assert_eq(0, strcmp(acts[0].process, "/bin/busybox ash"));
+    assert_eq(0, strcmp(acts[4].tty, ""));
+    assert_eq(0, strcmp(acts[4].process, "/bin/flap"));
+
+    /* Cleanup */
+    snprintf(p, sizeof(p), "%s/.ignored.conf", dpath); unlink(p);
+    snprintf(p, sizeof(p), "%s/10-tty1.conf", dpath); unlink(p);
+    snprintf(p, sizeof(p), "%s/20-fand.conf", dpath); unlink(p);
+    snprintf(p, sizeof(p), "%s/30-dropbear.conf", dpath); unlink(p);
+    snprintf(p, sizeof(p), "%s/50-console.conf", dpath); unlink(p);
+    rmdir(sub);
+    rmdir(dpath);
+    unlink(fpath);
+    rmdir(tmpdir);
+}
+
+HOST_CASE(sched_wait_futex_suite, test_init_inittab_dropin, NULL, test_init_inittab_dropin, NULL);
+
 /* ======================================================================
  * Folded from hosttests/cases/test_double_state_publish.c
  * ====================================================================== */

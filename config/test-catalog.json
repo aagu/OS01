@@ -12145,6 +12145,7 @@
         "test_timeout_vs_wake_mutual_exclusion",
         "test_exponential_backoff_and_cap",
         "test_stable_run_resets_backoff",
+        "test_init_inittab_dropin",
         "suite_kernel_main_order",
         "suite_core_smp_order",
         "suite_aarch64_boot_order",

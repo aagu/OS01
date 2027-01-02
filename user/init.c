@@ -20,17 +20,7 @@
 #include <poll.h>
 #include <errno.h>
 #include "init_backoff.h"
-
-// ── Action types ────────────────────────────────────────────
-// MUST be powers of 2: run_actions() uses bitmask matching.
-#define ACT_SYSINIT     0x01
-#define ACT_WAIT        0x02
-#define ACT_ONCE        0x04
-#define ACT_RESPAWN     0x08
-#define ACT_ASKFIRST    0x10
-#define ACT_CTRLALTDEL  0x20
-#define ACT_SHUTDOWN    0x40
-#define ACT_RESTART     0x80
+#include "init_inittab.h"
 
 // ── Child process tracking ──────────────────────────────────
 #define MAX_PROCS 16
@@ -46,15 +36,8 @@ struct child {
 static struct child children[MAX_PROCS];
 static int child_count = 0;
 
-// ── Inittab action entry ────────────────────────────────────
-#define MAX_ACTIONS 16
-
-struct init_action {
-    int action;
-    char tty[16];
-    char process[128];
-    struct init_backoff backoff;
-};
+// ── Inittab action table ────────────────────────────────────
+#define MAX_ACTIONS INIT_MAX_ACTIONS
 
 static struct init_action actions[MAX_ACTIONS];
 static int action_count = 0;
@@ -342,189 +325,30 @@ static void do_shutdown(int cmd)
 // ── Add an action (from inittab or fallback) ────────────────
 static void add_action(int action, const char *tty, const char *process)
 {
-    if (action_count >= MAX_ACTIONS) {
-        printf("init: too many inittab entries (max %lu),"
-               " ignoring '%s'\n", (unsigned long)MAX_ACTIONS, process);
-        return;
-    }
-    struct init_action *a = &actions[action_count++];
-    a->action = action;
-
-    if (tty) {
-        size_t len = strlen(tty);
-        if (len >= sizeof(a->tty)) {
-            printf("init: tty/id truncated (needs %lu, max %lu): '%s'\n",
-                   (unsigned long)len,
-                   (unsigned long)(sizeof(a->tty) - 1), tty);
-            len = sizeof(a->tty) - 1;
-        }
-        memcpy(a->tty, tty, len);
-        a->tty[len] = '\0';
-    } else {
-        a->tty[0] = '\0';
-    }
-
-    size_t len = strlen(process);
-    if (len >= sizeof(a->process)) {
-        printf("init: process truncated (needs %lu, max %lu): '%s'\n",
-               (unsigned long)len,
-               (unsigned long)(sizeof(a->process) - 1), process);
-        len = sizeof(a->process) - 1;
-    }
-    memcpy(a->process, process, len);
-    a->process[len] = '\0';
+    init_add_action(actions, &action_count, MAX_ACTIONS, action, tty, process);
 }
 
-// ── Map action name to ACT_* bitmask ────────────────────────
-static int parse_action(const char *name)
-{
-    static const struct { const char *name; int action; } map[] = {
-        {"sysinit",   ACT_SYSINIT},
-        {"wait",      ACT_WAIT},
-        {"once",      ACT_ONCE},
-        {"respawn",   ACT_RESPAWN},
-        {"askfirst",  ACT_ASKFIRST},
-        {"ctrlaltdel",ACT_CTRLALTDEL},
-        {"shutdown",  ACT_SHUTDOWN},
-        {"restart",   ACT_RESTART},
-    };
-    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
-        if (strcmp(name, map[i].name) == 0)
-            return map[i].action;
-    }
-    return -1;
-}
-
-// ── Parse /etc/inittab ──────────────────────────────────────
+// ── Parse /etc/inittab.d/* and /etc/inittab ─────────────────
 // Format: id:action:process
 // Actions: sysinit, wait, once, respawn, askfirst, ctrlaltdel, shutdown, restart
 static void parse_inittab(void)
 {
-    int fd = open("/etc/inittab", O_RDONLY);
-    if (fd < 0) {
-        printf("init: /etc/inittab not found, using defaults\n");
-        return;
-    }
-
-    // Inittab is a small build-time file (<1KB); single read() is sufficient.
-    char *buf = (char *)malloc(4096);
-    if (!buf) {
-        close(fd);
-        return;
-    }
-    int64_t n = read(fd, buf, 4096 - 1);
-    close(fd);
-    if (n <= 0) {
-        free(buf);
-        return;
-    }
-    buf[n] = '\0';
-
-    char *p = buf;
-    char *end = buf + n;
-    int lineno = 0;
-
-    while (p < end) {
-        char *line_start = p;
-        lineno++;
-
-        // Find end of line
-        char *nl = p;
-        while (nl < end && *nl != '\n')
-            nl++;
-        char *line_end = nl; // points to '\n' or end
-
-        // Trim trailing '\r' (CRLF)
-        if (line_end > line_start && line_end[-1] == '\r')
-            line_end--;
-
-        // Null-terminate this line in-place for string ops
-        char saved = *line_end;
-        *line_end = '\0';
-
-        // Skip leading whitespace
-        char *s = line_start;
-        while (*s == ' ' || *s == '\t')
-            s++;
-
-        // Skip blank lines and comments
-        if (*s != '\0' && *s != '#') {
-            // Split on ':', counting colons to detect excess fields
-            char *fields[3] = {NULL, NULL, NULL};
-            char *fp = s;
-            int colons = 0;
-            for (int i = 0; i < 3; i++) {
-                fields[i] = fp;
-                while (*fp && *fp != ':')
-                    fp++;
-                if (*fp == ':') {
-                    *fp = '\0';
-                    fp++;
-                    colons++;
-                } else {
-                    break;
-                }
-            }
-            // colons >= 3 means a 4th field boundary was seen
-            int has_extra = (colons >= 3);
-
-            if (!fields[0] || !fields[1] || !fields[2]) {
-                printf("init: /etc/inittab:%d: missing fields"
-                       " (need id:action:process)\n",
-                       lineno);
-            } else if (has_extra) {
-                printf("init: /etc/inittab:%d: too many fields"
-                       " (expected 3 colon-separated fields)\n",
-                       lineno);
-            } else {
-                // Trim whitespace from each field
-                for (int i = 0; i < 3; i++) {
-                    char *fs = fields[i];
-                    while (*fs == ' ' || *fs == '\t')
-                        fs++;
-                    fields[i] = fs;
-                    char *fe = fs + strlen(fs);
-                    while (fe > fs
-                           && (fe[-1] == ' ' || fe[-1] == '\t')) {
-                        fe--;
-                        *fe = '\0';
-                    }
-                }
-
-                if (fields[2][0] == '\0') {
-                    printf("init: /etc/inittab:%d: empty process\n",
-                           lineno);
-                } else if (fields[1][0] == '\0') {
-                    printf("init: /etc/inittab:%d: empty action\n",
-                           lineno);
-                } else {
-                    int action = parse_action(fields[1]);
-                    if (action < 0) {
-                        printf("init: /etc/inittab:%d:"
-                               " unknown action '%s'\n",
-                               lineno, fields[1]);
-                    } else {
-                        add_action(action, fields[0], fields[2]);
-                    }
-                }
-            }
-        }
-
-        // Restore and advance
-        *line_end = saved;
-        p = nl;
-        if (p < end)
-            p++; // skip '\n'
-    }
-    free(buf);
+    init_load_inittab("/etc/inittab.d", "/etc/inittab",
+                      actions, &action_count, MAX_ACTIONS);
 }
 
 // ── Set up hardcoded fallback actions ───────────────────────
-// Called when /etc/inittab is absent or empty.
+// Called when /etc/inittab.d and /etc/inittab yield no actions.
 static void setup_fallback_actions(void)
 {
-    printf("init: no /etc/inittab, using built-in defaults\n");
-    add_action(ACT_RESPAWN, "", "/bin/console");
+    printf("init: no inittab actions, using built-in defaults\n");
+    int fd = open("/bin/console", O_RDONLY);
+    if (fd >= 0) {
+        close(fd);
+        add_action(ACT_RESPAWN, "tty1", "/bin/console");
+    } else {
+        add_action(ACT_RESPAWN, "tty1", "/bin/busybox ash");
+    }
 }
 
 // ── Non-interactive testd hook (TEST-1) ─────────────────────
