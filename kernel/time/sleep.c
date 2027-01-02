@@ -64,6 +64,7 @@ void ksleep_ms(uint64_t ms)
         wait_queue_arm(&wq);
         add_timer(&tmr);
         schedule();
+        arch_local_irq_enable();
         del_timer_sync(&tmr);
         wait_queue_disarm_wq(&wq);
     }

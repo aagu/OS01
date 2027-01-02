@@ -96,6 +96,7 @@ static uint64_t acpi_wq_worker_fn(uint64_t arg)
         spin_unlock_irqrestore(&q->lock, flags);
 
         schedule();
+        arch_local_irq_enable();
         wait_queue_disarm_wq(&q->waitq);
     }
     return 0;
@@ -189,16 +190,20 @@ int acpi_wq_wait_for_completion(void)
     /* Phase 1: drain all in-flight uACPI ISRs before checking queued work. */
     while (__atomic_load_n(&s_irq_inflight, __ATOMIC_ACQUIRE) != 0ULL) {
         wait_queue_arm(&s_irq_drain_wq);
-        if (__atomic_load_n(&s_irq_inflight, __ATOMIC_ACQUIRE) != 0ULL)
+        if (__atomic_load_n(&s_irq_inflight, __ATOMIC_ACQUIRE) != 0ULL) {
             schedule();
+            arch_local_irq_enable();
+        }
         wait_queue_disarm_wq(&s_irq_drain_wq);
     }
 
     /* Phase 2: drain all scheduled + chained work items. */
     while (__atomic_load_n(&s_work_outstanding, __ATOMIC_ACQUIRE) != 0ULL) {
         wait_queue_arm(&s_work_drain_wq);
-        if (__atomic_load_n(&s_work_outstanding, __ATOMIC_ACQUIRE) != 0ULL)
+        if (__atomic_load_n(&s_work_outstanding, __ATOMIC_ACQUIRE) != 0ULL) {
             schedule();
+            arch_local_irq_enable();
+        }
         wait_queue_disarm_wq(&s_work_drain_wq);
     }
 
@@ -243,6 +248,7 @@ void acpi_wq_wait_and_run_one(acpi_wq_channel_t ch)
         wait_queue_arm(&q->waitq);
         spin_unlock_irqrestore(&q->lock, flags);
         schedule();
+        arch_local_irq_enable();
         wait_queue_disarm_wq(&q->waitq);
     }
 }

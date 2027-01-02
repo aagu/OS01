@@ -114,10 +114,12 @@ int ksem_down_timeout(ksem_t *sem, uint16_t timeout_ms)
                 init_timer(&tmr, ksem_timeout_wake_cb, &sem->wq, ticks);
                 add_timer(&tmr);
                 schedule();
+                arch_local_irq_enable();
                 del_timer_sync(&tmr);
             }
         } else {
             schedule();
+            arch_local_irq_enable();
         }
 
         wait_queue_disarm_wq(&sem->wq);
