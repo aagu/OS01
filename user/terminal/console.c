@@ -251,25 +251,49 @@ int main(int argc, char **argv)
         }
     }
 
+    const char *shell_path = NULL;
+    char **shell_argv = NULL;
+    char *ash_argv[] = { (char *)"-sh", NULL };
+    bool end_opts = false;
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
-            uint32_t parsed = 0;
-            if (term_scale_parse(argv[++i], &parsed)) {
-                cur_scale_pct = parsed;
+        const char *arg = argv[i];
+        if (!end_opts) {
+            if (strcmp(arg, "--") == 0) {
+                end_opts = true;
+                continue;
+            } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
+                uint32_t parsed = 0;
+                if (term_scale_parse(argv[++i], &parsed)) {
+                    cur_scale_pct = parsed;
+                }
+                continue;
+            } else if (strcmp(arg, "--ctl-socket") == 0 && i + 1 < argc) {
+                ctl_socket_path = argv[++i];
+                continue;
+            } else if (strcmp(arg, "--fullscreen") == 0) {
+                /* Accepted for compatibility; console is always fullscreen TUI. */
+                continue;
+            } else if (arg[0] == '-') {
+                /* Unknown option: preserve legacy ignore behavior. */
+                continue;
             }
-        } else if (strcmp(argv[i], "--ctl-socket") == 0 && i + 1 < argc) {
-            ctl_socket_path = argv[++i];
-        } else if (strcmp(argv[i], "--fullscreen") == 0) {
-            /* Accepted for compatibility; console is always fullscreen TUI. */
         }
+        /* First positional argument is the direct-exec target program; the
+         * remaining argv entries (including NULL) are passed unchanged. */
+        shell_path = arg;
+        shell_argv = &argv[i];
+        break;
     }
 
     term_pty_init(&g_pty);
 
-    struct stat st;
-    bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
-    const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
-    char *ash_argv[] = { has_busybox ? "-ash" : "-sh", NULL };
+    if (!shell_path) {
+        struct stat st;
+        bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
+        shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
+        ash_argv[0] = (char *)(has_busybox ? "-ash" : "-sh");
+        shell_argv = ash_argv;
+    }
     signal(SIGINT, SIG_IGN);
 
     int serial_fd = open("/dev/serial", O_WRONLY);
@@ -278,7 +302,7 @@ int main(int argc, char **argv)
     int tty_fd = open("/dev/tty", O_RDONLY);
     if (tty_fd < 0) {
         serial_msg(serial_fd, "[console] ERROR: cannot open /dev/tty\r\n");
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -287,7 +311,7 @@ int main(int argc, char **argv)
     if (!font) {
         serial_msg(serial_fd, "[console] ERROR: invalid font\r\n");
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -297,7 +321,7 @@ int main(int argc, char **argv)
     if (fb_fd < 0) {
         serial_msg(serial_fd, "[console] ERROR: cannot open /dev/fb\r\n");
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -306,7 +330,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[console] ERROR: invalid /dev/fb state\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -316,7 +340,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[console] ERROR: non-positive terminal geometry\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -326,7 +350,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[console] ERROR: gfx_open failed\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -338,7 +362,7 @@ int main(int argc, char **argv)
         gfx_close(gfx);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -354,7 +378,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
     terminal_display_sync_owner(&disp);
@@ -370,7 +394,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -381,7 +405,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
@@ -396,7 +420,7 @@ int main(int argc, char **argv)
     pty_opts.xpixel = (uint16_t)ws_x;
     pty_opts.ypixel = (uint16_t)ws_y;
     pty_opts.shell_path = shell_path;
-    pty_opts.shell_argv = ash_argv;
+    pty_opts.shell_argv = shell_argv;
     pty_opts.nonblock = true;
     pty_opts.before_exec = on_child_before_exec;
     pty_opts.before_exec_ctx = &disp;
@@ -412,7 +436,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
+        exec_shell(shell_path, shell_argv);
         return 1;
     }
 
