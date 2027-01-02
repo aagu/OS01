@@ -15,6 +15,8 @@ dir	/lib	system	0755	-	0	-	dir
 file	/lib/libfoo.so	libfoo	0755	5f0762e12e0ee8ff08f970eede37d5c928d8ac72d5853bfde5c5e9119ac7fb24	64	-	managed
 dir	/opt	system	0755	-	0	-	dir
 dir	/opt/test	system	0755	-	0	-	dir
+dir	/root	system	0755	-	0	-	dir
+dir	/tmp	system	0755	-	0	-	dir
 dir	/usr	system	0755	-	0	-	dir
 dir	/usr/share	system	0755	-	0	-	dir
 dir	/usr/share/licenses	system	0755	-	0	-	dir
@@ -30,3 +32,4 @@ file	/var/lib/pkg/files/init.list	@manager	0644	2ffc2f48bec02cf17b608f515cd29f4c
 file	/var/lib/pkg/files/libfoo.list	@manager	0644	2da910a04fda6eccb280c9d4939e58aa202ea8ccb4b16a0f881109627baf9a90	156	-	reserved
 file	/var/lib/pkg/installed.db	@manager	0644	978fd89af6c9a1355163ec524d5c554ba62376c7e4dedf23f6e765036d36f9a2	904	-	reserved
 file	/var/lib/pkg/system.list	@manager	0644	b2395f70a4504c8957466d2a4a5fef90a8db99126b72e88dfe9f76ae1065d805	143	-	reserved
+dir	/var/run	system	0755	-	0	-	dir

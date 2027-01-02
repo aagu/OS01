@@ -4,6 +4,8 @@
 /home	0755	system
 /lib	0755	libfoo
 /opt	0755	system
+/root	0755	system
+/tmp	0755	system
 /usr	0755	app
 /var	0755	system
 /etc/dropbear	0755	system
@@ -11,6 +13,7 @@
 /opt/test	0755	system
 /usr/share	0755	app
 /var/lib	0755	system
+/var/run	0755	system
 /usr/share/licenses	0755	app
 /var/lib/pkg	0755	system
 /usr/share/licenses/app	0755	app

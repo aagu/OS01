@@ -706,7 +706,7 @@ def compose_repo(
         resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), info["target"]))
         resolved_links[path] = resolved
 
-    dirs: set[str] = {"/home", "/opt", "/opt/test", "/etc/dropbear", "/var", "/var/lib", "/var/lib/pkg", "/var/lib/pkg/files"}
+    dirs: set[str] = {"/home", "/root", "/tmp", "/var/run", "/opt", "/opt/test", "/etc/dropbear", "/var", "/var/lib", "/var/lib/pkg", "/var/lib/pkg/files"}
     for path in all_paths:
         parent = posixpath.dirname(path)
         while parent and parent != "/":
