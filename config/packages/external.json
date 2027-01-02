@@ -228,7 +228,7 @@
         "aarch64"
       ],
       "package": "dropbear",
-      "packaging_revision": 2,
+      "packaging_revision": 3,
       "protected": false,
       "services": [],
       "stage": "dropbear",
