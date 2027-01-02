@@ -2470,10 +2470,13 @@ static void test_job_stop_cont(void)
         if (setpgid(0, 0) != 0) _exit(5);
         char ready = 'R';
         (void)write(ack[1], &ready, 1);
-        /* Block in pipe read; SIGSTOP must abort with -EINTR and stop us. */
+        /* Block in pipe read; SIGSTOP interrupts it and stops us.  After
+         * SIGCONT the kernel restarts the read (Linux stop/cont semantics:
+         * the syscall rewinds instead of surfacing EINTR), so it only
+         * completes once the parent feeds a byte after the continue. */
         char c = 0;
         ssize_t r = read(pfd[0], &c, 1);
-        char msg = (r < 0 && errno == EINTR) ? 'I' : 'X';
+        char msg = (r == 1 && c == 'D') ? 'D' : 'X';
         (void)write(ack[1], &msg, 1);
         /* Wait until parent sends SIGTSTP then SIGCONT */
         struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
@@ -2507,9 +2510,15 @@ static void test_job_stop_cont(void)
     CHECK3(wr == pid && WIFCONTINUED(st) && !WIFSIGNALED(st) && !WIFSTOPPED(st),
            "job_stop_cont", "waitpid WCONTINUED reports 0xffff");
 
+    /* The interrupted read was stopped, not terminated: after SIGCONT the
+     * kernel rewinds and re-executes it, so feed it a byte to let the
+     * restarted read complete. */
+    char data = 'D';
+    CHECK3(write(pfd[1], &data, 1) == 1, "job_stop_cont", "parent feeds restarted read");
+
     char got = 0;
     ssize_t nr = read(ack[0], &got, 1);
-    CHECK3(nr == 1 && got == 'I', "job_stop_cont", "blocked pipe read aborted with EINTR on SIGSTOP");
+    CHECK3(nr == 1 && got == 'D', "job_stop_cont", "stopped read restarted and completed after SIGCONT");
 
     /* Also verify SIGTSTP */
     CHECK3(kill(pid, SIGTSTP) == 0, "job_stop_cont", "kill SIGTSTP");
@@ -3055,6 +3064,12 @@ static void test_pty_isig_vsusp(void)
     CHECK3(tr == 1 && tag == 'S', "pty_isig_vsusp",
            "PTY master ^Z stopped foreground grandchild with SIGTSTP");
 
+    /* The grandchild's hold_p read restarts after SIGCONT (stop/cont
+     * rewinds a restartable syscall instead of leaving -EINTR in place);
+     * dropping the write end makes the restarted read return EOF so the
+     * resume leg can proceed. */
+    close(hold_p[1]);
+
     do {
         errno = 0;
         tr = read(master, &tag, 1);
@@ -3069,7 +3084,6 @@ static void test_pty_isig_vsusp(void)
     int st = 0;
     pid_t wr = waitpid(pid, &st, 0);
     close(master);
-    close(hold_p[1]);
     CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
            "pty_isig_vsusp",
            "grandchild read raw 0x1a after ISIG off (child rc=0)");
