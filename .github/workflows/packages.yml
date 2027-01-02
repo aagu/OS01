@@ -344,28 +344,43 @@ jobs:
             grep -q "^boot-$plat	" "$bundle/release-repo/INDEX.v2"
             cp build/aarch64-clang/pkg/sdk/sdk.json "$bundle/sdk.json"
             TARGET_NAME="$target" PLAT_NAME="$plat" python3 - "$bundle" <<'PY'
-          import json, os, sys
+          import hashlib, json, os, sys
           from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          from tools.pkg import v2
 
           bundle = Path(sys.argv[1])
           target = os.environ["TARGET_NAME"]
           plat = os.environ["PLAT_NAME"]
 
+          _, idx_recs = v2.parse_index_v2((bundle / "release-repo" / "INDEX.v2").read_bytes())
+          rec_by_name = {r["name"]: r for r in idx_recs}
+
           base_lock = json.loads(Path("build/aarch64-clang/packages.lock.resolved").read_text(encoding="utf-8"))
           tentry = dict(base_lock["targets"]["aarch64-clang"])
           pkgs = dict(tentry["packages"])
-          pkgs[f"kernel-{plat}"] = {
-              "version": "0.1.0",
-              "revision": 1,
-              "source": "native",
-              "publish": True,
-          }
-          pkgs[f"boot-{plat}"] = {
-              "version": "0.1.0",
-              "revision": 1,
-              "source": "native",
-              "publish": True,
-          }
+          for pkg_name in (f"kernel-{plat}", f"boot-{plat}"):
+              rec = rec_by_name[pkg_name]
+              rdig = hashlib.sha256(f"native:{pkg_name}:{target}".encode("utf-8")).hexdigest()
+              pkgs[pkg_name] = {
+                  "outputs": {
+                      pkg_name: {
+                          "build_edges": [],
+                          "build_inputs": [],
+                          "digest": rec["sha256"],
+                          "domain": "target",
+                          "fingerprint": rec["sha256"],
+                          "runtime_edges": [],
+                          "size": int(rec["size"]),
+                      }
+                  },
+                  "publish": True,
+                  "recipe_digest": rdig,
+                  "recipe_path": pkg_name,
+                  "revision": int(rec["revision"]),
+                  "source": "native",
+                  "version": rec["version"],
+              }
           tentry["platform"] = plat
           tentry["build_profile"] = "aarch64-clang"
           tentry["packages"] = pkgs
