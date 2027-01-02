@@ -13814,7 +13814,11 @@
         "test_umount_ebusy_open_node_and_submount",
         "test_mount_rdonly_enforced",
         "test_umount_force_stale_eio_and_deferred_destroy",
-        "test_umount_post_unplug_drops_bcache"
+        "test_umount_post_unplug_drops_bcache",
+        "test_mkdir_trailing_slash",
+        "test_rmdir_trailing_slash",
+        "test_unlink_trailing_slash_errno",
+        "test_rename_trailing_slash"
       ],
       "source": "hosttests/cases/test_vfs_mount.c",
       "subject": "vfs-devfs-suite",

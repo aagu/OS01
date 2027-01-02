@@ -261,10 +261,115 @@ static void test_umount_post_unplug_drops_bcache(void)
     assert_eq(1, s_bcache_drop_calls);
 }
 
+static bool path_exists(const char *path)
+{
+    vfs_node_t *n = vfs_lookup(path);
+    if (!n) return false;
+    vfs_node_put(n);
+    return true;
+}
+
+static bool path_is_dir(const char *path)
+{
+    vfs_node_t *n = vfs_lookup(path);
+    if (!n) return false;
+    bool ok = (n->type == VFS_DIR);
+    vfs_node_put(n);
+    return ok;
+}
+
+static void test_mkdir_trailing_slash(void)
+{
+    TEST_SUITE("test_mkdir_trailing_slash");
+    setup_root_with_mnt();
+
+    /* Trailing slashes are ignored: mkdir("d/") creates "d". */
+    assert_eq(0, vfs_mkdir("/newdir/", "/"));
+    assert_true(path_is_dir("/newdir"));
+    assert_eq(-EEXIST, vfs_mkdir("/newdir/", "/"));
+    assert_eq(-EEXIST, vfs_mkdir("/mnt/", "/"));
+    assert_eq(-EEXIST, vfs_mkdir("/", "/"));
+
+    assert_eq(0, vfs_mkdir("/newdir/sub/", "/"));
+    assert_true(path_is_dir("/newdir/sub"));
+}
+
+static void test_rmdir_trailing_slash(void)
+{
+    TEST_SUITE("test_rmdir_trailing_slash");
+    setup_root_with_mnt();
+
+    assert_eq(0, vfs_mkdir("/gone", "/"));
+    assert_eq(0, vfs_rmdir("/gone/", "/"));
+    assert_false(path_exists("/gone"));
+
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/plain", "/", &f));
+    assert_not_null(f);
+    vfs_node_put(f);
+
+    /* Non-directory target with trailing slash must report ENOTDIR. */
+    assert_eq(-ENOTDIR, vfs_rmdir("/plain/", "/"));
+    assert_true(path_exists("/plain"));
+    assert_eq(-EBUSY, vfs_rmdir("/", "/"));
+}
+
+static void test_unlink_trailing_slash_errno(void)
+{
+    TEST_SUITE("test_unlink_trailing_slash_errno");
+    setup_root_with_mnt();
+
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/plain", "/", &f));
+    assert_not_null(f);
+    vfs_node_put(f);
+    assert_eq(0, vfs_mkdir("/dir", "/"));
+
+    /* unlink must still refuse trailing-slash paths, with Linux errnos. */
+    assert_eq(-ENOTDIR, vfs_unlink("/plain/", "/"));
+    assert_eq(-EISDIR, vfs_unlink("/dir/", "/"));
+    assert_eq(-ENOENT, vfs_unlink("/missing/", "/"));
+    assert_true(path_exists("/plain"));
+    assert_true(path_is_dir("/dir"));
+}
+
+static void test_rename_trailing_slash(void)
+{
+    TEST_SUITE("test_rename_trailing_slash");
+    setup_root_with_mnt();
+
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/plain", "/", &f));
+    assert_not_null(f);
+    vfs_node_put(f);
+    assert_eq(0, vfs_mkdir("/srcdir", "/"));
+
+    /* oldpath with trailing slash requires a directory. */
+    assert_eq(-ENOTDIR, vfs_rename("/plain/", "/moved", "/"));
+    assert_true(path_exists("/plain"));
+    assert_eq(-ENOENT, vfs_rename("/missing/", "/moved", "/"));
+
+    /* Directory oldpath with trailing slash renames normally. */
+    assert_eq(0, vfs_rename("/srcdir/", "/dstdir", "/"));
+    assert_false(path_exists("/srcdir"));
+    assert_true(path_is_dir("/dstdir"));
+
+    /* newpath with trailing slash requires a directory source. */
+    assert_eq(0, vfs_rename("/dstdir", "/dstdir2/", "/"));
+    assert_false(path_exists("/dstdir"));
+    assert_true(path_is_dir("/dstdir2"));
+    assert_eq(-ENOTDIR, vfs_rename("/plain", "/plain2/", "/"));
+    assert_true(path_exists("/plain"));
+}
+
 HOST_CASE(vfs_mount, test_mount_umount_clean, NULL, test_mount_umount_clean, NULL);
 HOST_CASE(vfs_mount, test_umount_ebusy_open_node_and_submount, NULL, test_umount_ebusy_open_node_and_submount, NULL);
 HOST_CASE(vfs_mount, test_mount_rdonly_enforced, NULL, test_mount_rdonly_enforced, NULL);
 HOST_CASE(vfs_mount, test_umount_force_stale_eio_and_deferred_destroy, NULL, test_umount_force_stale_eio_and_deferred_destroy, NULL);
 HOST_CASE(vfs_mount, test_umount_post_unplug_drops_bcache, NULL, test_umount_post_unplug_drops_bcache, NULL);
+HOST_CASE(vfs_mount, test_mkdir_trailing_slash, NULL, test_mkdir_trailing_slash, NULL);
+HOST_CASE(vfs_mount, test_rmdir_trailing_slash, NULL, test_rmdir_trailing_slash, NULL);
+HOST_CASE(vfs_mount, test_unlink_trailing_slash_errno, NULL, test_unlink_trailing_slash_errno, NULL);
+HOST_CASE(vfs_mount, test_rename_trailing_slash, NULL, test_rename_trailing_slash, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
