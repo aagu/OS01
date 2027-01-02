@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import native, v2  # noqa: E402
+from tools.pkg import _common, native, v2  # noqa: E402
 from tools.pkg.v2 import FormatError, MissingOutputError  # noqa: E402
 
 
@@ -282,17 +282,9 @@ def _external_package(
 ) -> tuple[bytes, dict]:
     entry = desc["entry"]
     pkg_name = desc["package"]
-    if "revision" in entry:
-        raise MissingOutputError(
-            f"external package {name!r} must not declare 'revision' in external.json "
-            "(use 'packaging_revision' for OS01-side packaging bumps)"
-        )
-    pkg_rev = entry.get("packaging_revision", 0)
-    if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
-        raise MissingOutputError(
-            f"external package {name!r} has invalid packaging_revision {pkg_rev!r} "
-            "(must be a non-negative integer)"
-        )
+    pkg_rev = _common.validate_packaging_revision(
+        entry, name, forbid_revision=True, error_cls=MissingOutputError
+    )
     version = entry.get("version")
     locked = (lock_meta.get("packages") or {}).get(pkg_name)
     stage_name = entry.get("stage", entry.get("output", name))

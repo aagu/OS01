@@ -143,3 +143,110 @@ def load_image_set(
     if not isinstance(data["command_providers"], dict):
         raise error_cls(f"image set {name!r}: command_providers must be an object")
     return data
+
+
+def validate_packaging_revision(
+    entry: dict[str, Any],
+    name: str,
+    *,
+    forbid_revision: bool = True,
+    error_cls: type[Exception] = ValueError,
+) -> int:
+    """Validate and return the OS01-side packaging_revision offset (>= 0)."""
+    if not isinstance(entry, dict):
+        raise error_cls(f"external.json: package {name!r} must be an object")
+    if forbid_revision and "revision" in entry:
+        raise error_cls(
+            f"external.json: package {name!r} must not declare 'revision' "
+            "(use 'packaging_revision' for OS01-side packaging bumps)"
+        )
+    pkg_rev = entry.get("packaging_revision", 0)
+    if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
+        raise error_cls(
+            f"external.json: package {name!r} has invalid packaging_revision {pkg_rev!r} "
+            "(must be a non-negative integer)"
+        )
+    return pkg_rev
+
+
+def effective_revision(
+    upstream_rev: int,
+    packaging_rev: int,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> int:
+    """Compute effective OS01 package revision = upstream_rev + packaging_rev."""
+    if not isinstance(upstream_rev, int) or isinstance(upstream_rev, bool) or upstream_rev <= 0:
+        raise error_cls(f"invalid upstream revision {upstream_rev!r} (must be positive integer)")
+    if not isinstance(packaging_rev, int) or isinstance(packaging_rev, bool) or packaging_rev < 0:
+        raise error_cls(f"invalid packaging_revision {packaging_rev!r} (must be non-negative integer)")
+    return upstream_rev + packaging_rev
+
+
+def upstream_revision_from_effective(
+    effective_rev: int,
+    packaging_rev: int,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> int:
+    """Recover upstream os01-packages revision from effective revision and offset."""
+    if not isinstance(effective_rev, int) or isinstance(effective_rev, bool) or effective_rev <= 0:
+        raise error_cls(f"invalid effective revision {effective_rev!r} (must be positive integer)")
+    if not isinstance(packaging_rev, int) or isinstance(packaging_rev, bool) or packaging_rev < 0:
+        raise error_cls(f"invalid packaging_revision {packaging_rev!r} (must be non-negative integer)")
+    upstream = effective_rev - packaging_rev
+    if upstream <= 0:
+        raise error_cls(
+            f"effective revision {effective_rev} - packaging_revision {packaging_rev} "
+            f"= {upstream} is not a positive upstream revision"
+        )
+    return upstream
+
+
+def load_external_package_output_map(
+    external_path: Path,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> dict[str, list[str]]:
+    """Return mapping of upstream package name -> sorted list of external.json output names."""
+    if not external_path.is_file():
+        return {}
+    try:
+        doc = json.loads(external_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise error_cls(f"cannot read {external_path}: {exc}") from exc
+    out_map: dict[str, list[str]] = {}
+    for out_name, entry in sorted((doc.get("packages") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        pkg_name = entry.get("package", out_name)
+        if not isinstance(pkg_name, str) or not pkg_name:
+            pkg_name = out_name
+        out_map.setdefault(pkg_name, []).append(out_name)
+    return out_map
+
+
+def load_external_packaging_revisions(
+    external_path: Path,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> dict[str, int]:
+    """Return {output_name: packaging_revision} for all entries in external.json.
+
+    If a multi-output package has outputs with a non-zero offset, each output is
+    stored under its own output_name (preventing clobbering across sibling outputs).
+    """
+    if not external_path.is_file():
+        return {}
+    try:
+        doc = json.loads(external_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise error_cls(f"cannot read {external_path}: {exc}") from exc
+    revs: dict[str, int] = {}
+    for out_name, entry in sorted((doc.get("packages") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        revs[out_name] = validate_packaging_revision(
+            entry, out_name, forbid_revision=False, error_cls=error_cls
+        )
+    return revs

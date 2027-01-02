@@ -118,5 +118,42 @@ class CommonHelpersTest(unittest.TestCase):
                 _common.load_image_set("bad_flag", d, error_cls=CustomTestError)
 
 
+    def test_packaging_revision_helpers(self) -> None:
+        self.assertEqual(_common.validate_packaging_revision({}, "busybox"), 0)
+        self.assertEqual(
+            _common.validate_packaging_revision({"packaging_revision": 2}, "busybox"), 2
+        )
+        with self.assertRaises(ValueError):
+            _common.validate_packaging_revision({"revision": 1}, "busybox")
+        with self.assertRaises(ValueError):
+            _common.validate_packaging_revision({"packaging_revision": -1}, "busybox")
+        with self.assertRaises(ValueError):
+            _common.validate_packaging_revision({"packaging_revision": True}, "busybox")
+
+        self.assertEqual(_common.effective_revision(3, 2), 5)
+        self.assertEqual(_common.upstream_revision_from_effective(5, 2), 3)
+        with self.assertRaises(ValueError):
+            _common.upstream_revision_from_effective(2, 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            ext_path = Path(td) / "external.json"
+            ext_path.write_text(
+                json.dumps(
+                    {
+                        "packages": {
+                            "busybox": {"package": "busybox", "packaging_revision": 1},
+                            "curl-bin": {"package": "curl", "packaging_revision": 2},
+                            "curl-dev": {"package": "curl", "packaging_revision": 0},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            revs = _common.load_external_packaging_revisions(ext_path)
+            self.assertEqual(revs, {"busybox": 1, "curl-bin": 2, "curl-dev": 0})
+            omap = _common.load_external_package_output_map(ext_path)
+            self.assertEqual(omap, {"busybox": ["busybox"], "curl": ["curl-bin", "curl-dev"]})
+
+
 if __name__ == "__main__":
     unittest.main()
