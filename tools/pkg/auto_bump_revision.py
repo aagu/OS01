@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import native, plan, signing, v2  # noqa: E402
+from tools.pkg import _common, native, plan, signing, v2  # noqa: E402
 from tools.pkg._common import resolve_store_url as _common_resolve_store_url  # noqa: E402
 
 
@@ -136,9 +136,10 @@ def _resolve_external_revisions(
     pkg_rev = 0
     pkg_name = name
     if isinstance(ext_entry, dict):
-        raw_pkg_rev = ext_entry.get("packaging_revision", 0)
-        if isinstance(raw_pkg_rev, int) and not isinstance(raw_pkg_rev, bool) and raw_pkg_rev >= 0:
-            pkg_rev = raw_pkg_rev
+        try:
+            pkg_rev = _common.validate_packaging_revision(ext_entry, name, forbid_revision=False)
+        except ValueError:
+            pkg_rev = 0
         if isinstance(ext_entry.get("package"), str) and ext_entry["package"]:
             pkg_name = ext_entry["package"]
 
@@ -329,8 +330,11 @@ def apply_bumps_to_lock(
         for out_name, entry in sorted(ext_pkgs.items()):
             if not isinstance(entry, dict):
                 continue
-            pkg_rev = entry.get("packaging_revision", 0)
-            if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev <= 0:
+            try:
+                pkg_rev = _common.validate_packaging_revision(entry, out_name, forbid_revision=False)
+            except ValueError:
+                continue
+            if pkg_rev <= 0:
                 continue
             pkg_name = entry.get("package", out_name)
             if pkg_name in ext_adjusted or pkg_name not in pkg_map:
@@ -667,10 +671,11 @@ def preflight(
                     upstream_rev = locked.get("revision")
                     if not isinstance(upstream_rev, int) or isinstance(upstream_rev, bool) or upstream_rev <= 0:
                         continue
-                    pkg_rev = entry.get("packaging_revision", 0)
-                    if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
+                    try:
+                        pkg_rev = _common.validate_packaging_revision(entry, out_name, forbid_revision=False)
+                        effective_rev = _common.effective_revision(upstream_rev, pkg_rev)
+                    except ValueError:
                         continue
-                    effective_rev = upstream_rev + pkg_rev
                     version = entry.get("version") or locked.get("version")
                     checked_count += 1
                     same_ver = [r for r in remote_by_pkg.get(out_name, []) if r["version"] == version]

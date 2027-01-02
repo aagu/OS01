@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import plan as plan_mod  # noqa: E402
+from tools.pkg import _common, plan as plan_mod  # noqa: E402
 from tools.pkg import signing, v2  # noqa: E402
 from tools.pkg._common import (  # noqa: E402
     atomic_write as _atomic_write,
@@ -655,17 +655,14 @@ def _validate_candidate_manifests(
         if external_config is not None
         else Path(__file__).resolve().parents[2] / "config" / "packages" / "external.json"
     )
+    ext_output_map: dict[str, list[str]] = {}
     if ext_cfg_path.is_file():
-        try:
-            ext_doc = json.loads(ext_cfg_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            ext_doc = {}
-        for out_name, ext_entry in (ext_doc.get("packages") or {}).items():
-            if not isinstance(ext_entry, dict):
-                continue
-            pkg_rev = ext_entry.get("packaging_revision", 0)
-            if isinstance(pkg_rev, int) and not isinstance(pkg_rev, bool) and pkg_rev > 0:
-                ext_packaging_revs[ext_entry.get("package", out_name)] = pkg_rev
+        ext_packaging_revs = _common.load_external_packaging_revisions(
+            ext_cfg_path, error_cls=ReleaseError
+        )
+        ext_output_map = _common.load_external_package_output_map(
+            ext_cfg_path, error_cls=ReleaseError
+        )
     allowed_licenses = set(policy["allowed_licenses"])
     normalized: list[dict[str, Any]] = []
     for manifest in manifests:
@@ -742,8 +739,21 @@ def _validate_candidate_manifests(
                 entry = manifest["packages"].get(name)
                 if entry is None:
                     continue
-                pkg_rev = ext_packaging_revs.get(name, 0)
-                expected_cand_rev = locked["revision"] - pkg_rev
+                # Resolve per-output offset first; if keyed by upstream package name
+                # in packages.lock.json, check all its outputs in external.json.
+                if name in ext_packaging_revs:
+                    pkg_rev = ext_packaging_revs[name]
+                else:
+                    outs = ext_output_map.get(name, [])
+                    nonzero = {ext_packaging_revs.get(o, 0) for o in outs if ext_packaging_revs.get(o, 0) > 0}
+                    if len(nonzero) > 1:
+                        raise ReleaseError(
+                            f"external package {name}: conflicting packaging_revision across outputs {outs}"
+                        )
+                    pkg_rev = next(iter(nonzero), 0)
+                expected_cand_rev = _common.upstream_revision_from_effective(
+                    locked["revision"], pkg_rev, error_cls=ReleaseError
+                )
                 if entry["version"] != locked["version"] or entry["revision"] != expected_cand_rev:
                     mismatch = "package version/revision"
                     continue

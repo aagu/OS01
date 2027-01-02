@@ -49,7 +49,7 @@ def _expand_version_lock(args: argparse.Namespace, lock: dict) -> dict:
         return lock
     if str(args.os01_root) not in sys.path:
         sys.path.insert(0, str(args.os01_root))
-    from tools.pkg import version_index  # noqa: E402
+    from tools.pkg import _common, version_index  # noqa: E402
     from tools.pkg.cache import Cache  # noqa: E402
 
     policy = json.loads(
@@ -460,9 +460,10 @@ def _setup_signed_source(args: argparse.Namespace, out: Path) -> dict:
     for pkg_name, pkg_entry in publish_lock["targets"][args.profile]["packages"].items():
         if pkg_entry.get("source") == "external":
             ext_meta = external.get(pkg_name) if isinstance(external, dict) else None
-            pkg_rev = ext_meta.get("packaging_revision", 0) if isinstance(ext_meta, dict) else 0
-            if isinstance(pkg_rev, int) and not isinstance(pkg_rev, bool) and pkg_rev > 0:
-                pkg_entry["revision"] = int(pkg_entry["revision"]) + pkg_rev
+            if isinstance(ext_meta, dict):
+                pkg_rev = _common.validate_packaging_revision(ext_meta, pkg_name, forbid_revision=False)
+                if pkg_rev > 0:
+                    pkg_entry["revision"] = _common.effective_revision(int(pkg_entry["revision"]), pkg_rev)
 
     target_repos = {args.profile: str(source_repo)}
     publish_a = release.publish(
