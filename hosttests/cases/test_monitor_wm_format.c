@@ -27,7 +27,7 @@ TEST_FUNC(test_wm_fmt_summaries_invalid_and_valid)
     assert_eq(strcmp(buf, "MEM: --"), 0);
 
     monitor_wm_fmt_thermal_summary(&m, buf, sizeof(buf));
-    assert_eq(strcmp(buf, "TEMP: -- | Tasks: 0"), 0);
+    assert_eq(strcmp(buf, "TEMP: -- | Freq: -- | Tasks: 0"), 0);
 
     m.total_cpu.valid = true;
     m.total_cpu.percent_10000 = 4255u; /* rounds to 42.6% */
@@ -48,7 +48,7 @@ TEST_FUNC(test_wm_fmt_summaries_invalid_and_valid)
     m.thermal.temp_mc = 48350;
     m.nproc_rows = 7u;
     monitor_wm_fmt_thermal_summary(&m, buf, sizeof(buf));
-    assert_eq(strcmp(buf, "TEMP: 48.3C | Tasks: 7"), 0);
+    assert_eq(strcmp(buf, "TEMP: 48.3C | Freq: -- | Tasks: 7"), 0);
 }
 
 TEST_FUNC(test_wm_fmt_cpu_rows)
@@ -61,11 +61,11 @@ TEST_FUNC(test_wm_fmt_cpu_rows)
     row.pct.valid = true;
     row.pct.percent_10000 = 10000u;
     monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
-    assert_eq(strcmp(buf, "cpu3  100.0%"), 0);
+    assert_eq(strcmp(buf, "cpu3  100.0%         --"), 0);
 
     row.online = false;
     monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
-    assert_eq(strcmp(buf, "cpu3  off"), 0);
+    assert_eq(strcmp(buf, "cpu3  off         --"), 0);
 }
 
 TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
@@ -127,6 +127,12 @@ TEST_FUNC(test_wm_fmt_freq_summary_and_rows)
     row.freq_khz = 3842000u;
     monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
     assert_eq(strcmp(buf, "cpu0   50.0%   3.84 GHz"), 0);
+
+    /* Invalid/absent frequency keeps the fixed-width column. */
+    row.freq_valid = false;
+    row.freq_khz = 0u;
+    monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "cpu0   50.0%         --"), 0);
 }
 
 HOST_CASE(monitor_wm_format, test_wm_fmt_summaries_invalid_and_valid, NULL, test_wm_fmt_summaries_invalid_and_valid, NULL);
