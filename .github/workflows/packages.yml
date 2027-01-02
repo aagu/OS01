@@ -379,6 +379,7 @@ jobs:
                   "recipe_path": pkg_name,
                   "revision": int(rec["revision"]),
                   "source": "native",
+                  "source_digest": rec["sha256"],
                   "version": rec["version"],
               }
           tentry["platform"] = plat
