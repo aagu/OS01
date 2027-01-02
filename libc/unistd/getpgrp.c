@@ -1,2 +1,2 @@
 #include <unistd.h>
-pid_t getpgrp(void) { return 1; }
+pid_t getpgrp(void) { return getpgid(0); }
