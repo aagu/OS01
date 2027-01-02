@@ -90,8 +90,49 @@ TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
     assert_true(strchr(buf, '\n') == NULL);
 }
 
+
+TEST_FUNC(test_wm_fmt_freq_summary_and_rows)
+{
+    char buf[96];
+    struct monitor_model m;
+    memset(&m, 0, sizeof(m));
+
+    monitor_wm_fmt_freq_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "Freq: --"), 0);
+
+    m.cpufreq_available = true;
+    m.freq_ok_count = 2u;
+    m.freq_min_cur_khz = 1800000u;
+    m.freq_max_cur_khz = 3842000u;
+    monitor_wm_fmt_freq_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "Freq: 1.80-3.84 GHz"), 0);
+
+    monitor_wm_fmt_thermal_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "TEMP: -- | Freq: 1.80-3.84 GHz | Tasks: 0"), 0);
+
+    m.freq_ok_count = 0u;
+    m.freq_min_cur_khz = 0u;
+    m.freq_max_cur_khz = 0u;
+    m.freq_cap_max_khz = 2600000u;
+    monitor_wm_fmt_freq_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "Freq: -- (cap 2.60 GHz)"), 0);
+
+    struct monitor_cpu_row row;
+    memset(&row, 0, sizeof(row));
+    row.cpu_id = 0u;
+    row.online = true;
+    row.pct.valid = true;
+    row.pct.percent_10000 = 5000u;
+    row.freq_valid = true;
+    row.freq_khz = 3842000u;
+    monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "cpu0   50.0%   3.84 GHz"), 0);
+}
+
 HOST_CASE(monitor_wm_format, test_wm_fmt_summaries_invalid_and_valid, NULL, test_wm_fmt_summaries_invalid_and_valid, NULL);
 HOST_CASE(monitor_wm_format, test_wm_fmt_cpu_rows, NULL, test_wm_fmt_cpu_rows, NULL);
 HOST_CASE(monitor_wm_format, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL);
+
+HOST_CASE(monitor_wm_format, test_wm_fmt_freq_summary_and_rows, NULL, test_wm_fmt_freq_summary_and_rows, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

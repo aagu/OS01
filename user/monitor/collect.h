@@ -7,11 +7,11 @@
  *
  * Spec: docs/superpowers/specs/2026-10-09-monitor-design.md §4.1, §5.2,
  * §6.  This module owns everything /proc: it reads /proc/stat,
- * /proc/thermal, /proc/meminfo and /proc/<pid>/status with bounded
- * reads, parses the OS01 key-value format strictly, and hands the rest
- * of the monitor (model/render) plain structs.  It never keeps a
- * pointer into file text: every string (process Name) is decoded into
- * an owned buffer inside the output struct.
+ * /proc/thermal, /proc/meminfo, /proc/cpufreq and /proc/<pid>/status
+ * with bounded reads, parses the OS01 key-value format strictly, and
+ * hands the rest of the monitor (model/render) plain structs.  It never
+ * keeps a pointer into file text: every string (process Name) is
+ * decoded into an owned buffer inside the output struct.
  *
  * Validity contract (spec §6), per file:
  *   - unknown fields are ignored; field order and whitespace count do
@@ -24,6 +24,7 @@
  *     malformed per-PID file only drops that one process.
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -32,23 +33,27 @@
 extern "C" {
 #endif
 
-/* Protocol scale: the monitor's user-side parse cap is 8 CPUs.  The
- * kernel sizes /proc/stat from the boot-time topology (num_cpus), which
- * can exceed this cap; the read caps below mirror the kernel snapshot
- * capacities in kernel/fs/procfs_snap.c for that protocol scale. */
-#define MONITOR_MAX_CPU       64
-#define MONITOR_STAT_HDR_CAP  128
-#define MONITOR_STAT_LINE_CAP 128
+/* Protocol scale: the monitor's user-side parse cap is 64 CPUs.  The
+ * kernel sizes /proc/stat and /proc/cpufreq from the boot-time topology
+ * (num_cpus), which can exceed this cap; the read caps below mirror the
+ * kernel snapshot capacities in kernel/fs/procfs_snap.c / procfs_fmt.h. */
+#define MONITOR_MAX_CPU          64
+#define MONITOR_STAT_HDR_CAP     128
+#define MONITOR_STAT_LINE_CAP    128
+#define MONITOR_CPUFREQ_HDR_CAP  192
+#define MONITOR_CPUFREQ_LINE_CAP 256
+#define MONITOR_CPUFREQ_BACKEND_MAX 24
 
 /* comm/Name cap: 63 data bytes + terminator (kernel PROCFS_COMM_MAX). */
 #define MONITOR_COMM_MAX 64
 
-/* Read caps per statistics file (byte-matched to procfs_snap.c):
- *   status 4096; stat 8320 = 128 + 64 * 128 (64-core protocol maximum text);
+/* Read caps per statistics file (byte-matched to procfs_snap.c / procfs_fmt.h):
+ *   status 4096; stat 8320 = 128 + 64 * 128; cpufreq 16576 = 192 + 64 * 256;
  *   thermal/meminfo 512.  A file longer than its cap is invalid, never
  *   silently truncated. */
 #define MONITOR_STATUS_CAP  4096
 #define MONITOR_STAT_CAP    (MONITOR_STAT_HDR_CAP + MONITOR_MAX_CPU * MONITOR_STAT_LINE_CAP)
+#define MONITOR_CPUFREQ_CAP (MONITOR_CPUFREQ_HDR_CAP + MONITOR_MAX_CPU * MONITOR_CPUFREQ_LINE_CAP)
 #define MONITOR_THERMAL_CAP 512
 #define MONITOR_MEMINFO_CAP 512
 
@@ -128,6 +133,71 @@ struct monitor_thermal_sample {
     uint64_t sampled_ns;
 };
 
+/* Mirrors kernel enum cpufreq_state / reason / source / cpc_space
+ * (kernel/include/arch/cpufreq.h) for /proc/cpufreq v1. */
+enum monitor_cpufreq_state {
+    MONITOR_CPUFREQ_STATE_OK = 0,
+    MONITOR_CPUFREQ_STATE_STATIC_META,
+    MONITOR_CPUFREQ_STATE_UNSUPPORTED,
+    MONITOR_CPUFREQ_STATE_READ_ERROR,
+    MONITOR_CPUFREQ_STATE_STALE,
+    MONITOR_CPUFREQ_STATE_UNKNOWN,
+};
+
+enum monitor_cpufreq_reason {
+    MONITOR_CPUFREQ_REASON_NONE = 0,
+    MONITOR_CPUFREQ_REASON_BACKEND_UNAVAILABLE,
+    MONITOR_CPUFREQ_REASON_HYPERVISOR,
+    MONITOR_CPUFREQ_REASON_NO_APERF_MPERF,
+    MONITOR_CPUFREQ_REASON_NO_INVARIANT_TSC,
+    MONITOR_CPUFREQ_REASON_NO_BASE_FREQ,
+    MONITOR_CPUFREQ_REASON_NO_CPC,
+    MONITOR_CPUFREQ_REASON_CPC_PCC_ONLY,
+    MONITOR_CPUFREQ_REASON_CPC_META_ONLY,
+    MONITOR_CPUFREQ_REASON_REG_READ,
+    MONITOR_CPUFREQ_REASON_INVALID_DELTA,
+    MONITOR_CPUFREQ_REASON_UNKNOWN,
+};
+
+enum monitor_cpufreq_source {
+    MONITOR_CPUFREQ_SOURCE_NONE = 0,
+    MONITOR_CPUFREQ_SOURCE_X86_APERF,
+    MONITOR_CPUFREQ_SOURCE_ACPI_CPPC_META,
+    MONITOR_CPUFREQ_SOURCE_UNKNOWN,
+};
+
+enum monitor_cpufreq_cpc_space {
+    MONITOR_CPUFREQ_CPC_SPACE_NONE = 0,
+    MONITOR_CPUFREQ_CPC_SPACE_SYSMEM,
+    MONITOR_CPUFREQ_CPC_SPACE_PCC,
+    MONITOR_CPUFREQ_CPC_SPACE_FFH,
+    MONITOR_CPUFREQ_CPC_SPACE_OTHER,
+    MONITOR_CPUFREQ_CPC_SPACE_UNKNOWN,
+};
+
+struct monitor_cpufreq_cpu_sample {
+    uint32_t cpu_id;
+    uint32_t online;
+    enum monitor_cpufreq_state state;
+    enum monitor_cpufreq_reason reason;
+    enum monitor_cpufreq_source source;
+    enum monitor_cpufreq_cpc_space cpc_space;
+    uint32_t cur_khz;
+    uint32_t base_khz;
+    uint32_t min_khz;
+    uint32_t max_khz;
+    uint64_t sampled_ns;
+};
+
+struct monitor_cpufreq_sample {
+    uint64_t sampled_ns;
+    char backend[MONITOR_CPUFREQ_BACKEND_MAX];
+    int8_t tsc_invariant;    /* 0, 1, or -1 ("na") */
+    int8_t arat;             /* 0, 1, or -1 ("na") */
+    uint32_t ncpu;
+    struct monitor_cpufreq_cpu_sample cpu[MONITOR_MAX_CPU];
+};
+
 /* One task line (spec §5.1 process_sample plus start_ns).  comm is the
  * DECODED name, owned by this struct — never a pointer into file
  * text. */
@@ -157,6 +227,10 @@ struct monitor_sample {
     int thermal_valid;
     struct monitor_thermal_sample thermal;
 
+    bool cpufreq_present;    /* true when /proc/cpufreq was read and parsed */
+    bool cpufreq_error;      /* true on non-ENOENT read/overflow/parse failure */
+    struct monitor_cpufreq_sample cpufreq;
+
     struct monitor_process_sample *processes;  /* owned array */
     uint32_t nprocesses;
     /* 1 = the /proc scan actually ran (opendir succeeded), so an
@@ -177,9 +251,9 @@ static inline void monitor_sample_init(struct monitor_sample *out)
         memset(out, 0, sizeof(*out));
 }
 
-/* Collect one round.  Each primary metric (stat/mem/thermal) that
- * fails to read or parse is merely marked invalid in *out; the round
- * still succeeds.  Per-PID status problems drop only that process.
+/* Collect one round.  Each primary metric (stat/mem/thermal/cpufreq)
+ * that fails to read or parse is merely marked invalid in *out; the
+ * round still succeeds.  Per-PID status problems drop only that process.
  * A failed opendir("/proc") is likewise not a round failure (rc 0),
  * but it clears procs_valid so the caller can tell "scan did not
  * run" from "scan ran and found no tasks".
@@ -198,8 +272,9 @@ void monitor_sample_destroy(struct monitor_sample *out);
 
 /* ── Parsers: consume exactly len bytes of text (which need not be
  * NUL-terminated) and fill the output struct.  Return 0 on success,
- * -EINVAL for an invalid file, -ENOMEM if an allocation failed.  The
- * output is zeroed on entry and left zeroed on failure. ───────────── */
+ * -EINVAL for an invalid file, -EOVERFLOW if over protocol cap, -ENOMEM
+ * if an allocation failed.  The output is zeroed on entry and left
+ * zeroed on failure. ─────────────────────────────────────────────── */
 int monitor_parse_stat(const char *text, size_t len,
                        struct monitor_stat_sample *out);
 int monitor_parse_meminfo(const char *text, size_t len,
@@ -208,6 +283,8 @@ int monitor_parse_status(const char *text, size_t len,
                          struct monitor_process_sample *out);
 int monitor_parse_thermal(const char *text, size_t len,
                           struct monitor_thermal_sample *out);
+int monitor_parse_cpufreq(const char *text, size_t len,
+                          struct monitor_cpufreq_sample *out);
 
 #ifdef __cplusplus
 }

@@ -268,6 +268,19 @@ static void model_compute(struct monitor_model *m,
                 memset(row, 0, sizeof(*row));
                 row->cpu_id = c->cpu_id;
                 row->online = true;
+                if (s->cpufreq_present && !s->cpufreq_error &&
+                    c->cpu_id < s->cpufreq.ncpu) {
+                    const struct monitor_cpufreq_cpu_sample *cf =
+                        &s->cpufreq.cpu[c->cpu_id];
+                    if (cf->online == 1u) {
+                        row->freq_valid =
+                            (cf->state == MONITOR_CPUFREQ_STATE_OK &&
+                             cf->cur_khz > 0u);
+                        row->freq_khz = row->freq_valid ? cf->cur_khz : 0u;
+                        row->freq_max_khz =
+                            cf->max_khz ? cf->max_khz : cf->base_khz;
+                    }
+                }
                 ncpu_rows++;
 
                 if (continuous) {
@@ -439,6 +452,44 @@ int monitor_model_update(struct monitor_model *m,
         m->thermal = s->thermal;
     else
         memset(&m->thermal, 0, sizeof(m->thermal));
+
+    /* CPU frequency summary (strictly over online == 1 CPUs; clear on
+     * missing or invalid /proc/cpufreq rounds, never carry stale values). */
+    m->cpufreq_available = false;
+    m->freq_ok_count = 0u;
+    m->freq_min_cur_khz = 0u;
+    m->freq_max_cur_khz = 0u;
+    m->freq_cap_max_khz = 0u;
+    if (s->cpufreq_present && !s->cpufreq_error) {
+        uint32_t ok_count = 0u;
+        uint32_t min_cur = 0u;
+        uint32_t max_cur = 0u;
+        uint32_t cap_max = 0u;
+
+        m->cpufreq_available = true;
+        for (uint32_t i = 0; i < s->cpufreq.ncpu && i < MONITOR_MAX_CPU; i++) {
+            const struct monitor_cpufreq_cpu_sample *cf = &s->cpufreq.cpu[i];
+            if (cf->online != 1u)
+                continue;
+            if (cf->state == MONITOR_CPUFREQ_STATE_OK && cf->cur_khz > 0u) {
+                if (ok_count == 0u || cf->cur_khz < min_cur)
+                    min_cur = cf->cur_khz;
+                if (ok_count == 0u || cf->cur_khz > max_cur)
+                    max_cur = cf->cur_khz;
+                ok_count++;
+            }
+            if (cf->state == MONITOR_CPUFREQ_STATE_OK ||
+                cf->state == MONITOR_CPUFREQ_STATE_STATIC_META) {
+                uint32_t fmax = cf->max_khz ? cf->max_khz : cf->base_khz;
+                if (fmax > cap_max)
+                    cap_max = fmax;
+            }
+        }
+        m->freq_ok_count = ok_count;
+        m->freq_min_cur_khz = (ok_count > 0u) ? min_cur : 0u;
+        m->freq_max_cur_khz = (ok_count > 0u) ? max_cur : 0u;
+        m->freq_cap_max_khz = cap_max;
+    }
 
     /* history: one point per metric per round; a missing metric is an
      * EMPTY point, never a stale value copied forward (spec §7) */
