@@ -3222,6 +3222,205 @@ static void test_tty_bg_sigttin_sigttou(void)
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
 SYSTEST_CASE_EX(proc, proc_pid_files, "proc pid stat/status/cmdline", test_proc_pid_files, 1, 0);
 SYSTEST_CASE_EX(proc, getpid_getppid, "getpid getppid", test_getpid_getppid, 1, 1);
+
+/* ── rt_sigaction: SA_RESTART, SA_SIGINFO/sigqueue, RT FIFO, SA_RESETHAND ── */
+
+static volatile int rt_restart_hits;
+static void rt_restart_handler(int sig)
+{
+    (void)sig;
+    rt_restart_hits++;
+}
+
+static void test_rt_sigaction_restart(void)
+{
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        CHECK3(0, "rt_sigaction_restart", "pipe() failed");
+        return;
+    }
+
+    rt_restart_hits = 0;
+    struct sigaction sa = {0}, oldsa = {0};
+    sa.sa_handler = rt_restart_handler;
+    sa.sa_flags = SA_RESTART;
+    int rc = sigaction(SIGUSR1, &sa, &oldsa);
+    CHECK3(rc == 0, "rt_sigaction_restart", "sigaction(SIGUSR1, SA_RESTART) == 0");
+
+    /* 1. Blocking pipe read() must automatically restart across SA_RESTART signal */
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 30000000 };
+        nanosleep(&ts, NULL);
+        kill(getppid(), SIGUSR1);
+        ts.tv_nsec = 20000000;
+        nanosleep(&ts, NULL);
+        (void)write(pfd[1], "OK", 2);
+        close(pfd[1]);
+        _exit(0);
+    }
+    close(pfd[1]);
+    char buf[4] = {0};
+    ssize_t n = read(pfd[0], buf, 2);
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECKF(n == 2 && buf[0] == 'O' && buf[1] == 'K',
+           "rt_sigaction_restart",
+           "SA_RESTART read restarted cleanly (n=%ld errno=%d hits=%d)",
+           "SA_RESTART read failed (n=%ld errno=%d hits=%d)",
+           (long)n, errno, rt_restart_hits);
+    CHECK3(rt_restart_hits == 1, "rt_sigaction_restart", "handler invoked once during read");
+
+    /* 2. nanosleep() must NOT restart even with SA_RESTART */
+    rt_restart_hits = 0;
+    pid = fork();
+    if (pid == 0) {
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 25000000 };
+        nanosleep(&ts, NULL);
+        kill(getppid(), SIGUSR1);
+        _exit(0);
+    }
+    struct timespec nap = { .tv_sec = 0, .tv_nsec = 400000000 };
+    errno = 0;
+    int nrc = nanosleep(&nap, NULL);
+    int nerr = errno;
+    waitpid(pid, &st, 0);
+    CHECKF(nrc == -1 && nerr == EINTR && rt_restart_hits == 1,
+           "rt_sigaction_restart",
+           "nanosleep returns EINTR under SA_RESTART (rc=%d errno=%d hits=%d)",
+           "nanosleep unexpected under SA_RESTART (rc=%d errno=%d hits=%d)",
+           nrc, nerr, rt_restart_hits);
+
+    sigaction(SIGUSR1, &oldsa, NULL);
+}
+
+static volatile int rt_si_got_sig;
+static volatile int rt_si_got_code;
+static volatile int rt_si_got_pid;
+static volatile int rt_si_got_val;
+
+static void rt_siginfo_handler(int sig, siginfo_t *info, void *uctx)
+{
+    (void)uctx;
+    rt_si_got_sig = sig;
+    if (info) {
+        rt_si_got_code = info->si_code;
+        rt_si_got_pid  = info->si_pid;
+        rt_si_got_val  = info->si_value.sival_int;
+    }
+}
+
+static void test_rt_sigaction_siginfo(void)
+{
+    int rtsig = SIGRTMIN;
+    rt_si_got_sig = 0;
+    rt_si_got_code = 0;
+    rt_si_got_pid = 0;
+    rt_si_got_val = 0;
+
+    struct sigaction sa = {0}, oldsa = {0};
+    sa.sa_sigaction = rt_siginfo_handler;
+    sa.sa_flags = SA_SIGINFO;
+    int rc = sigaction(rtsig, &sa, &oldsa);
+    CHECK3(rc == 0, "rt_sigaction_siginfo", "sigaction(SIGRTMIN, SA_SIGINFO) == 0");
+
+    union sigval sv;
+    sv.sival_int = 0x123456;
+    rc = sigqueue(getpid(), rtsig, sv);
+    CHECK3(rc == 0, "rt_sigaction_siginfo", "sigqueue(self, SIGRTMIN, 0x123456) == 0");
+    CHECKF(rt_si_got_sig == rtsig && rt_si_got_code == SI_QUEUE &&
+           rt_si_got_pid == (int)getpid() && rt_si_got_val == 0x123456,
+           "rt_sigaction_siginfo",
+           "SA_SIGINFO payload matches (sig=%d code=%d pid=%d val=%#x)",
+           "SA_SIGINFO payload mismatch (sig=%d code=%d pid=%d val=%#x)",
+           rt_si_got_sig, rt_si_got_code, rt_si_got_pid, rt_si_got_val);
+
+    sigaction(rtsig, &oldsa, NULL);
+}
+
+static volatile int rt_log_count;
+static volatile int rt_log_sig[8];
+static volatile int rt_log_val[8];
+
+static void rt_fifo_handler(int sig, siginfo_t *info, void *uctx)
+{
+    (void)uctx;
+    int idx = rt_log_count;
+    if (idx < 8) {
+        rt_log_sig[idx] = sig;
+        rt_log_val[idx] = info ? info->si_value.sival_int : -1;
+    }
+    rt_log_count = idx + 1;
+}
+
+static volatile int rt_resethand_hits;
+static void rt_resethand_handler(int sig)
+{
+    (void)sig;
+    rt_resethand_hits++;
+}
+
+static void test_rt_sigaction_queue_flags(void)
+{
+    int s0 = SIGRTMIN;
+    int s1 = SIGRTMIN + 1;
+    rt_log_count = 0;
+
+    sigset_t blk = 0, prev = 0;
+    sigemptyset(&blk);
+    sigaddset(&blk, s0);
+    sigaddset(&blk, s1);
+
+    struct sigaction sa = {0}, old0 = {0}, old1 = {0};
+    sa.sa_sigaction = rt_fifo_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sa.sa_mask = blk; /* prevent timer-tick nesting of s1 inside s0 handler */
+    CHECK3(sigaction(s0, &sa, &old0) == 0, "rt_sigaction_queue_flags", "install s0");
+    CHECK3(sigaction(s1, &sa, &old1) == 0, "rt_sigaction_queue_flags", "install s1");
+
+    CHECK3(sigprocmask(SIG_BLOCK, &blk, &prev) == 0, "rt_sigaction_queue_flags", "block RT signals");
+
+    union sigval sv;
+    sv.sival_int = 99;
+    CHECK3(sigqueue(getpid(), s1, sv) == 0, "rt_sigaction_queue_flags", "queue s1(99)");
+    for (int v = 1; v <= 3; v++) {
+        sv.sival_int = v;
+        CHECK3(sigqueue(getpid(), s0, sv) == 0, "rt_sigaction_queue_flags", "queue s0");
+    }
+    CHECK3(rt_log_count == 0, "rt_sigaction_queue_flags", "queued RT signals held while blocked");
+
+    CHECK3(sigprocmask(SIG_SETMASK, &prev, NULL) == 0, "rt_sigaction_queue_flags", "unblock RT signals");
+
+    CHECKF(rt_log_count == 4 &&
+           rt_log_sig[0] == s0 && rt_log_val[0] == 1 &&
+           rt_log_sig[1] == s0 && rt_log_val[1] == 2 &&
+           rt_log_sig[2] == s0 && rt_log_val[2] == 3 &&
+           rt_log_sig[3] == s1 && rt_log_val[3] == 99,
+           "rt_sigaction_queue_flags",
+           "RT lowest-first + FIFO order (cnt=%d: [%d:%d, %d:%d, %d:%d, %d:%d])",
+           "RT order mismatch (cnt=%d: [%d:%d, %d:%d, %d:%d, %d:%d])",
+           rt_log_count,
+           rt_log_sig[0], rt_log_val[0], rt_log_sig[1], rt_log_val[1],
+           rt_log_sig[2], rt_log_val[2], rt_log_sig[3], rt_log_val[3]);
+
+    sigaction(s0, &old0, NULL);
+    sigaction(s1, &old1, NULL);
+
+    /* SA_RESETHAND: handler runs once and resets to SIG_DFL */
+    rt_resethand_hits = 0;
+    struct sigaction rh = {0}, oldrh = {0}, currh = {0};
+    rh.sa_handler = rt_resethand_handler;
+    rh.sa_flags = SA_RESETHAND;
+    CHECK3(sigaction(SIGUSR2, &rh, &oldrh) == 0, "rt_sigaction_queue_flags", "install SA_RESETHAND");
+    kill(getpid(), SIGUSR2);
+    CHECK3(rt_resethand_hits == 1, "rt_sigaction_queue_flags", "SA_RESETHAND handler ran once");
+    CHECK3(sigaction(SIGUSR2, NULL, &currh) == 0 && currh.sa_handler == SIG_DFL,
+           "rt_sigaction_queue_flags", "SA_RESETHAND reset disposition to SIG_DFL");
+    sigaction(SIGUSR2, &oldrh, NULL);
+}
+
 SYSTEST_CASE_EX(proc, fork_exec_waitpid, "fork exec waitpid", test_fork_exec_waitpid, 1, 0);
 SYSTEST_CASE_EX(proc, exit_waitpid, "exit waitpid", test_exit_waitpid, 1, 0);
 SYSTEST_CASE_EX(proc, exec_replace, "exec replace", test_exec_replace, 1, 0);
@@ -3265,3 +3464,6 @@ SYSTEST_CASE_EX(proc, job_orphan_pgrp, "job control orphan pgrp SIGHUP+SIGCONT",
 SYSTEST_CASE_EX(proc, tty_vsusp_sigtstp, "tty VSUSP default and ISIG", test_tty_vsusp_sigtstp, 1, 0);
 SYSTEST_CASE_EX(proc, pty_isig_vsusp, "pty ISIG VSUSP SIGTSTP and raw passthrough", test_pty_isig_vsusp, 1, 0);
 SYSTEST_CASE_EX(proc, tty_bg_sigttin_sigttou, "tty background SIGTTIN/SIGTTOU enforcement", test_tty_bg_sigttin_sigttou, 1, 0);
+SYSTEST_CASE_EX(proc, rt_sigaction_restart, "rt_sigaction SA_RESTART read and nanosleep EINTR", test_rt_sigaction_restart, 1, 0);
+SYSTEST_CASE_EX(proc, rt_sigaction_siginfo, "rt_sigaction SA_SIGINFO and sigqueue payload", test_rt_sigaction_siginfo, 1, 0);
+SYSTEST_CASE_EX(proc, rt_sigaction_queue_flags, "rt_sigaction RT FIFO priority and SA_RESETHAND", test_rt_sigaction_queue_flags, 1, 0);

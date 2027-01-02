@@ -28,22 +28,28 @@ Defined in `kernel/include/uapi/time.h` (kernel) and `libc/include/signal.h` (us
 | SIGPROF | 27 | terminate |
 | SIGWINCH | 28 | ignore |
 
-`NSIG` = 32 (signals 1–31). Signal 0 is never used.
+`NSIG` = 65 (standard signals 1–31, real-time signals `SIGRTMIN`=34 .. `SIGRTMAX`=64). Signal 0 is never used. Both `task_t.signal` and `task_t.blocked` use unified 0-indexed bit positions `SIG_BIT(sig) = (1ULL << ((unsigned)((sig) - 1)))`.
 
 ## Kernel data structures
 
 ```c
 // kernel/include/sched/task.h (simplified)
 typedef struct task_struct {
-    int64_t signal;                    // pending mask: bit N = signal N is pending
-    int64_t blocked;                   // blocked mask: bit N-1 = signal N is blocked
-    struct sigaction sighand[NSIG];    // one action per signal
+    uint64_t signal;                   // pending mask: SIG_BIT(sig) = 1ULL << (sig - 1)
+    uint64_t blocked;                  // blocked mask: SIG_BIT(sig) = 1ULL << (sig - 1)
+    struct sigaction sighand[NSIG];    // one action per signal (1..64)
+    spinlock_t sigq_lock;              // leaf lock protecting RT/siginfo FIFO queue
+    siginfo_t sigq[OS01_SIGQUEUE_MAX]; // 32-slot inline FIFO queue
+    uint32_t sigq_count;
 } task_t;
 
 // kernel/include/uapi/time.h
 struct sigaction {
-    void     (*sa_handler)(int);       // SIG_DFL(0), SIG_IGN(1), or user handler
-    uint64_t   sa_flags;
+    union {
+        void (*sa_handler)(int);                         // SIG_DFL(0), SIG_IGN(1), or handler
+        void (*sa_sigaction)(int, siginfo_t *, void *);  // used when SA_SIGINFO is set
+    };
+    uint64_t   sa_flags;               // SA_RESTART, SA_SIGINFO, SA_NODEFER, SA_RESETHAND, SA_RESTORER
     void     (*sa_restorer)(void);     // sigreturn trampoline address
     uint64_t   sa_mask;                // additional signals to block during handler
 };
@@ -55,10 +61,12 @@ Special handler values: `SIG_DFL` (NULL) applies the default action; `SIG_IGN` (
 
 All dispatched from `do_system_call` in `kernel/arch/x86_64/intr/trap.c`:
 
-- **SYS_signal (39)** — `rdi=signum, rsi=act, rdx=oldact`. Installs a new `struct sigaction` for the given signal (or returns the old one). SIGKILL and SIGSTOP cannot be caught or ignored.
-- **SYS_sigprocmask (42)** — `rdi=how, rsi=set, rdx=oldset`. `SIG_BLOCK=0`, `SIG_UNBLOCK=1`, `SIG_SETMASK=2`. Modifies `task_t.blocked`.
-- **SYS_sigreturn (43)** — Pops a `struct sigframe` from the user stack, restoring all registers and the old blocked mask, then iretq back to the original execution point.
-- **SYS_kill (38)** — `rdi=pid, rsi=sig`. Finds the target task in the global task list, sets `target->signal |= (1ULL << sig)`, and wakes the target if `TASK_INTERRUPTIBLE`.
+- **SYS_sigaction (104)** — `rdi=signum, rsi=act, rdx=oldact, r10=sigsetsize` (`sigsetsize == 8`). Native full-featured signal disposition syscall supporting `SA_RESTART`, `SA_SIGINFO`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTORER`, and signals `1..64` (rejects `SIGKILL`/`SIGSTOP` handler installs with `-EINVAL`). Linux compat `rt_sigaction` (nr 13) routes directly here.
+- **SYS_sigqueue (105)** — `rdi=pid, rsi=sig, rdx=info` (`const siginfo_t *`). Queues a signal with `si_value` payload (`SI_QUEUE=-1`); standard signals coalesce while real-time signals (`34..64`) enqueue FIFO up to `OS01_SIGQUEUE_MAX` (32) and return `-EAGAIN` when full. Linux compat `rt_sigqueueinfo` (nr 129) routes directly here.
+- **SYS_signal (39)** — `rdi=signum, rsi=act, rdx=oldact`. Legacy backward-compatible entry point delegating to the same action handler as `SYS_sigaction`.
+- **SYS_sigprocmask (42)** — `rdi=how, rsi=set, rdx=oldset`. `SIG_BLOCK=0`, `SIG_UNBLOCK=1`, `SIG_SETMASK=2`. Modifies `task_t.blocked` (64-bit mask covering signals 1..64).
+- **SYS_sigreturn (43)** — Pops a `struct sigframe` (x86_64 720 B / aarch64 816 B) from the user stack, restoring all registers, FPU state, and the old blocked mask, then returns to the original execution point.
+- **SYS_kill (38)** — `rdi=pid, rsi=sig`. Sends signal `sig` (`SI_USER=0`) to target task/group via `task_send_signal_info()`, sets `SIG_BIT(sig)`, and wakes the target if `TASK_INTERRUPTIBLE`.
 
 ## Signal delivery
 
@@ -73,9 +81,9 @@ For each pending signal (iterating 1..NSIG-1):
 - **SIG_DFL (fatal: SIGKILL, SIGSEGV, SIGTERM, etc.)** — call `do_exit()`, never returns.
 - **SIG_DFL (ignore-by-default: SIGCHLD, SIGURG, SIGWINCH, SIGCONT)** — clear the bit, continue (note: `SIGCONT` also resumes a `TASK_STOPPED` thread group and records a `WCONTINUED` event).
 - **SIG_DFL (stop: SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU)** — transition the thread group to `TASK_STOPPED`, notify the parent with `SIGCHLD`, and record a `WUNTRACED` stop event (`SIGTSTP`/`SIGTTIN`/`SIGTTOU` are ignored if the process group is orphaned).
-- **Registered handler** — build a `struct sigframe` on the user stack, rewrite `pt_regs` so iretq enters the handler with RDI=sig, RSP=signal stack, RIP=handler.
+- **Registered handler** — build a `struct sigframe` on the user stack (preserving the 720 B x86_64 / 816 B aarch64 layout) and, when `SA_SIGINFO` is set, place the 128-byte Linux LP64 `siginfo_t` immediately above it (`new_rsp + 728` on x86_64, `new_sp + 816` on aarch64) and pass `(sig, &siginfo, NULL)` in `(rdi, rsi, rdx)` / `(x0, x1, x2)`. If the task was interrupted in a restartable syscall (`-EINTR` with `SA_RESTART` or after stop/continue, excluding `nanosleep`/`poll`/`ppoll`/`select`/`pselect6`/`kevent`/timed `futex`), rewind `rip -= 2` & restore `rax = orig_rax` (x86_64) or `elr_el1 -= 4` & restore `x0 = orig_x0` (aarch64) before capturing the sigframe so `sigreturn` re-executes the syscall.
 
-Blocked signals are skipped (unless SIGKILL or SIGSTOP). During handler execution, the delivered signal and `sa_mask` are added to `task_t.blocked`.
+Blocked signals are skipped (unless SIGKILL or SIGSTOP), and lowest signal number is delivered first (FIFO within the same real-time signal number). During handler execution, `sa_mask` and (unless `SA_NODEFER` is set) the delivered signal itself are added to `task_t.blocked`; `SA_RESETHAND` resets the disposition to `SIG_DFL` upon delivery.
 
 ## Interval Timers (`alarm` / `setitimer` / `getitimer`)
 
@@ -128,7 +136,7 @@ The trampoline is `sa_restorer` (set by libc's `sigaction()` to `sigreturn_tramp
 
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
-| `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction`。**载体已有**（`sys_native.c` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**三项语义 0/3** | `SA_RESTART`（内核零消费）、`si_value`（字段不存在）、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:87`） |
+| `rt_sigaction` | **已闭环（2027-01-02）**：原生 `SYS_sigaction`(104)/`SYS_sigqueue`(105) 与 Linux 兼容 `rt_sigaction`(13)/`rt_sigqueueinfo`(129)；统一 0-indexed `SIG_BIT`（`NSIG=65`，`SIGRTMIN=34`..`SIGRTMAX=64`，每任务 `sigq[32]` FIFO 队列与 `-EAGAIN`）；双架构 `SA_RESTART` 自动重启（`x86_64` `rip -= 2`/`orig_rax`，`aarch64` `elr_el1 -= 4`/`orig_x0`）、`SA_SIGINFO` 128B `siginfo_t`（`si_value`）、`SA_NODEFER`/`SA_RESETHAND` 及双架构 QEMU/`KERNEL_LOCKDEP=1`/260 hosttests 闭环 | — |
 | SIGTSTP / SIGCONT 作业控制 | **已闭环（2026-12-27）**：内核实现 `TASK_STOPPED` 进程组停滞/恢复状态机、孤儿进程组 `SIGHUP+SIGCONT`、`waitpid(WUNTRACED\|WCONTINUED)`、PTY 控制终端 `VSUSP` 与后台 `SIGTTIN`/`SIGTTOU` 拦截（含 `tcsetpgrp`/`tcsetattr` 参数设置类调用的 `SIGTTOU`；后台拦截经由控制终端关系生效，当前仅 PTY 路径会建立该关系，物理控制台检查点为预留）、以及 `/bin/os01-sh` 的 `&`/`jobs`/`fg`/`bg`（双架构 QEMU + `KERNEL_LOCKDEP=1` E2E 通过） | — |
 | SIGWINCH 默认动作 | **已显式派发**到前台进程组（`kernel/tty/pty.c` 的 `TIOCSWINSZ` 分支 → `signal_pgrp`），但**未收到时的默认动作仍是忽略**（`SIG_DFL` ignore，见上文 Signal numbers 表） | — |
 
@@ -151,7 +159,7 @@ In `kernel/tty/tty.c:152`, the cooked-mode input handler checks:
 
 ```c
 if (c == 0x03 && (tty->lflag & TTY_L_ISIG)) {
-    current->signal |= (1ULL << SIGINT);
+    current->signal |= SIG_BIT(SIGINT);
 ```
 
 This sets SIGINT pending on the foreground task. On the next return-to-userspace, `do_signal_delivery` processes it — by default, terminating the process.

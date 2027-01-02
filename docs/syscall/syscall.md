@@ -1,6 +1,6 @@
 # Syscall interface
 
-The native ABI defines 103 syscall numbers (0–102). The table below uses x86_64 register names. AArch64 passes the same arguments in order.
+The native ABI defines 106 syscall numbers (0–105). The table below uses x86_64 register names. AArch64 passes the same arguments in order.
 
 | Architecture | Instruction | Number | Arguments | Result |
 | --- | --- | --- | --- | --- |
@@ -115,6 +115,8 @@ The native ABI defines 103 syscall numbers (0–102). The table below uses x86_6
 | 101 | `SYS_mount` | rdi=source, rsi=target, rdx=fstype, r10=mountflags, r8=data | Mount a filesystem (`ext2`, `fat32`, `tmpfs`, `procfs`, `devfs`) at `target`; supports `MS_RDONLY` and validates user pointers via uaccess |
 | 102 | `SYS_umount2` | rdi=target, rsi=flags | Unmount a mounted filesystem at `target`; rejects busy mounts with `-EBUSY` unless `MNT_FORCE` (poisons active nodes with `-EIO` and defers teardown) or `MNT_DETACH` is passed |
 | 103 | `SYS_clock_settime` | rdi=clk_id, rsi=tp | Set `CLOCK_REALTIME` wall-clock time (returns `-EINVAL` for other clocks or out-of-range values; best-effort RTC writeback; denied when pledged) |
+| 104 | `SYS_sigaction` | rdi=sig, rsi=act, rdx=oldact, r10=sigsetsize | Install/query POSIX signal action (`SA_RESTART`, `SA_SIGINFO`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTORER`; signals 1..64; requires `sigsetsize == 8`) |
+| 105 | `SYS_sigqueue` | rdi=pid, rsi=sig, rdx=info | Queue a signal with 128-byte `siginfo_t` / `si_value` payload (`SI_QUEUE`); FIFO queueing for RT signals 34..64 (`-EAGAIN` when per-task 32-slot queue is full) |
 
 ## Definitions
 
@@ -216,7 +218,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
   - `kernel/include/syscall/compat.h`: Public facade header.
   - `kernel/syscall/compat/dispatch.c`: Dispatch router & `-ENOSYS` sentinels.
   - `kernel/syscall/compat/table_x86_64.c`: 16-bit mapping table.
-  - `kernel/syscall/compat/proc.c`: Process & signal domain adapters (`rt_sigaction`, `wait4`; `wait4`'s `rusage` argument is forwarded and filled from the reaped child's tick counters).
+  - `kernel/syscall/compat/proc.c`: Process & signal domain adapters (`rt_sigaction` → `SYS_sigaction`, `rt_sigqueueinfo` → `SYS_sigqueue`, `wait4`; `wait4`'s `rusage` argument is forwarded and filled from the reaped child's tick counters).
   - `kernel/syscall/compat/fs.c`: Filesystem domain adapters.
 
 ---
@@ -257,7 +259,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| `rt_sigaction` | Linux 兼容层的 `rt_sigaction` 只是转发到旧 `SYS_signal` 的 ABI shim（`kernel/syscall/compat/proc.c:11-19`：校验 `args[3]!=8` → `-EINVAL`，再改写 `ctx->nr = SYS_signal`）；内核无原生 `SYS_sigaction`（`kernel/syscall/dispatch.c:57` 只有 `SYS_signal`）。**载体已有**：`kernel/syscall/sys_native.c:344-385` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，`kernel/arch/x86_64/intr/trap.c:1052-1053` 合入 `sa_mask`，`libc/signal/sigaction.c` 是真实 `sigaction()` 入口（强制 `sa_restorer = sigreturn_trampoline`）——但**三项语义 0/3** | `SA_RESTART` 语义（内核全树零消费）、`si_value`（字段不存在）、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:87`，无 `SIGRTMIN`/`SIGRTMAX`） |
+| `rt_sigaction` | **已闭环（2027-01-02）**：原生 `SYS_sigaction`(104) 与 `SYS_sigqueue`(105) 落地，Linux 兼容层 `rt_sigaction`(13) 与 `rt_sigqueueinfo`(129) 分别直连原生实现；统一 0-indexed `SIG_BIT` 覆盖 1..64（`NSIG=65`、`SIGRTMIN=34`..`SIGRTMAX=64`，每任务 `sigq[32]` FIFO + `-EAGAIN`）；双架构实现 `SA_RESTART` 自动重启（`x86_64` `rip -= 2`/`orig_rax` 与 `aarch64` `elr_el1 -= 4`/`orig_x0`，定时等待类 syscall 不重启）、`SA_SIGINFO` 128B `siginfo_t`（`si_value`）、`SA_NODEFER`/`SA_RESETHAND`，通过双架构 QEMU `systest`、`KERNEL_LOCKDEP=1` 与 260 项 `hosttests` 验收，见 [`../superpowers/specs/2027-01-02-rt-sigaction-design.md`](../superpowers/specs/2027-01-02-rt-sigaction-design.md) | — |
 | **作业控制** | **已闭环（2026-12-27）**：内核 `TASK_STOPPED` 停滞/恢复状态机、`waitpid` 原生 `WUNTRACED=4`/`WCONTINUED=8` 与 Linux 兼容层 `compat_sys_wait4` `WUNTRACED(2)->OS01(4)` 映射、孤儿进程组 `SIGHUP+SIGCONT`、PTY 控制终端 `VSUSP` 与后台 `SIGTTIN`/`SIGTTOU`（含 `TOSTOP` 与 `tcsetattr` 参数设置类调用）、`/bin/os01-sh` `jobs`/`fg`/`bg`/`&`，以及双架构 `test-job-control-e2e` / `test-aarch64-job-control-e2e`（含 `KERNEL_LOCKDEP=1`）均已通过，见 [`../superpowers/reports/2026-12-27-job-control-report.md`](../superpowers/reports/2026-12-27-job-control-report.md) | — |
 
 **已具备**：setpgid/setsid/getpgid/getsid ✅、tcgetpgrp/tcsetpgrp ✅、tty ISIG + VINTR/VQUIT ✅、kill pid=0/-pid/-1 ✅、SIGWINCH 派发 ✅（PTY master `TIOCSWINSZ` 尺寸变化时 `signal_pgrp(pgrp, SIGWINCH)` 派发到前台进程组，`kernel/tty/pty.c:149`）、双架构 signal 帧 FPU 保存/恢复 ✅（aarch64 816 B 帧 + x86_64 720 B 帧 `fp[512]@208`）。
