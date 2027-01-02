@@ -1,7 +1,14 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-31）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2027-01-02）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2027-01-02
+
+- refactor(kernel,acpi): **`DUP-23` + `ABS-S19` ACPI 跨架构收敛——IOVA 映射编排上提与 I/O 端口门面单一入口**（[report](superpowers/reports/2027-01-02-dup-23-abs-s19-acpi-map-report.md)）：
+  - `DUP-23`：新增 `kernel/acpi/acpi_map.c` + `kernel/include/acpi/acpi_map.h`（`acpi_map_ops_t`：`iova_base` 窗口基址、一次性 `arch_init`（x86 页表锁初始化）、按范围 `pte_flags_for_range` 内存属性、单页 `map_page`/`unmap_page`、可选 `post_unmap_sync` TLB 同步）；`acpi_map_range()`/`acpi_unmap_range()` 统一此前双架构逐行重复的 `acpi_iova_align_range` → 延迟窗口初始化 → `acpi_iova_alloc_pages` → 逐页映射失败回滚 → `acpi_iova_free_pages` 编排；双架构 `acpi_arch.c` 仅保留单页回调（x86_64 保留手写 4K walker——`arch_vmm_map_4k_new()` 语义 API 为 aarch64 专属，无统一接口可复用；aarch64 包装 `arch_vmm_map_4k_new`/`arch_vmm_unmap_4k`，`a64_phys_is_normal_memory` 收敛为按范围属性回调），x86 321→300 行、aarch64 199→136 行；`kernel_map` 空指针前置检查保留在架构包装，`arch_acpi_map/unmap` 门面签名与 `uacpi_osal.c` 调用点零改动。
+  - `ABS-S19`：`arch_acpi_io_{read,write}{8,16,32}()` 6 个按位宽强制架构符号收敛为 `arch_acpi_io_read/write(port, width, ...)` 单一入口（width ∈ 1/2/4 字节）；weak `-ENOTSUP` 默认实现放 `kernel/acpi/uacpi_osal.c` SystemIO 段，`x86_64/acpi/acpi_arch.c` 强符号覆盖（inb/inw/ind、outb/outw/outd 宽度分发），aarch64 删除 41 行纯 `-ENOTSUP` 空桩零架构符号；OSL 侧 6 个 `uacpi_kernel_io_*` 收敛经 `osal_io_read/write` 宽度分发，uACPI API 面不变。符号解析实测：x86_64 最终 kernel.elf 为 `T`（强覆盖生效）、aarch64 为 `W`（默认兜底）。
+  - 验证：双架构 kernel 编译 rc=0；`make test-host` rc=0（265 PASS / 0 fail，含 `test_uacpi_barebones`、`test_uacpi_aml_eval`、`test_uacpi_osal_sync`、`test_acpi_thermal_fan` 温控、`test_aarch64_acpi_handoff`）；`make test-static` rc=0（19/19，user-canary 首跑红为 fresh worktree 缺 compat 镜像清单的环境缺口，`make IMAGE_SET=compat image` 后复跑绿）；x86 `x86_64-acpi-e2e`（q35 SMP=2：namespace init、_PRT、power button、GPE finalization + 干净 `_S5` poweroff）与 aarch64 `aarch64-acpi-e2e`（virt,acpi=on gic-version=3 SMP=2：UEFI aml=1、HW_REDUCED_ACPI namespace、_PRT、_CRS）全 PASS；`assertion_policy_audit` PASS。
 
 ## 2027-01-01
 
