@@ -15987,7 +15987,7 @@
           "source": "hosttests/cases/test_ospkg_suite.c",
           "selector": "test_ospkg_suite",
           "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
-          "distinct_risk": "Unit-tests ospkg --root offline fallbacks and ospkg_sync_system_state inittab/symlink synthesis"
+          "distinct_risk": "Unit-tests ospkg --root offline fallbacks, ospkg_sync_system_links symlink synthesis, and retired sync-system rejection"
         }
       ],
       "overlap_decision": {

@@ -124,6 +124,9 @@ static inline int init_parse_inittab_file(const char *path,
         free(buf);
         return 0;
     }
+    if (n == 4096 - 1) {
+        printf("init: %s: file exceeds 4095 bytes, tail truncated\n", path);
+    }
     buf[n] = '\0';
 
     char *p = buf;
