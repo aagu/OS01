@@ -17,10 +17,10 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 7 | `OSPKG-1..7` 已于 M1–M3 闭环；2027-01-01 `ospkg-20270101-366` 发布与 OPI6P 真机升级复盘新增 `OSPKG-8..14`（P0 3 / P1 3 / P2 1） |
+| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 0 | `OSPKG-1..7` 已于 M1–M3 闭环，`OSPKG-8..14` 已于 M4–M6 全部闭环（含 `os01-packages` 侧 `OSPKG-11` 防漂移门禁） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 2 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` / `OSREF-5` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：[`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 的 `OSPKG-1..7` 已于 M1–M3 闭环，优先继续推进 2027-01-01 发包与真机升级暴露的 `OSPKG-8..10`（P0），随后跟进 `OSPKG-11..14` 与 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
+推进顺序：[`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 的 `OSPKG-1..14` 已于 M1–M6 全部闭环，后续按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -40,9 +40,9 @@
 | `OSPKG-8` ✅ | **P0 · 缺 `replaces` / `obsoletes` 包更名迁移语义**：`libgui` 退役更名 `gui-libs` 后，OPI6P 真机升级 `apps`/`desktop`/`games`/`tests` 全部报错 `path conflict: /lib/libgfx.so owned by libgui and gui-libs` | **已闭环（M4）**：保持 `INDEX.v2`（14 列）与 `release.json`（9 键）零破坏，在 `recipe.json` 与 `PKGINFO` 新增可选 `replaces` 键（空时不输出，兼容旧版客户端）；`ospkg_apply.c` 实现 Stage A `state/retire.pending` → Stage B 豁免冲突与所有权移交 → Stage C `op=retire` 独占文件清理及崩溃恢复；为 `libgfx`/`gui-libs` 声明 `replaces: ["libgui"]` 并递增 revision |
 | `OSPKG-9` ✅ | **P0 · `packaging_revision` 分散计算导致发布链路漏改**：Run `53098314347` 挂在 `apply_bumps_to_lock()` 漏折算偏移（PR #155 修复），Run `53099910275` 挂在 `release.py` 校验上游 `candidate-manifest.json` 未减去偏移（PR #157 修复） | **已闭环（M5）**：将 `effective_revision` / `upstream_revision_from_effective` / `load_external_packaging_revisions` 与多输出包映射收敛为 `tools/pkg/_common.py` 单一 helper，统一 `release.py`/`auto_bump_revision.py`/`mk_pkg_repo.py`/`prepare_ospkg_v2_e2e.py` 并修复多输出包键覆盖；新增 `tools/tests/test_pkg_revision_pipeline.py` 全链路集成测试并接入 `packages.yml` CI |
 | `OSPKG-10` ✅ | **P0 · 旧版 `ospkg` 自升级死锁 & `--dry-run` 误报**：OPI6P 运行 M2 之前的 `ospkg 0.2.0` 时，`ospkg upgrade ospkg` 被 `protected` 拒绝；`ospkg --dry-run upgrade` 报 `SHA-256 mismatch for init` | **已闭环（M4）**：`ospkg_apply.c` 新增 `ospkg_probe_cached_archive()` 实现两级 `--dry-run` 预览（存在未缓存或过期缓存时优雅降级为索引级预览，彻底消除过期缓存引发的 `SHA-256 mismatch` 误报）；`dev_proxy.py` 新增 `/bootstrap/ospkg` 与 `/bootstrap/ospkg.sha256`（含 ELF64 LE 与 `e_machine` 校验）并补充 `docs/pkg/bootstrap-upgrade.md` 一次性自举升级说明 |
-| `OSPKG-11` | **P1 · `os01-packages` 重建产物未强制 bump 上游 `revision`**：Run `53096336475` 中 `busybox`/`curl` 在 libc 更新后产物哈希变化但 `revision` 仍为 `3`（通过 `os01-packages` PR #9/#10 解决） | 在 `os01-packages` 写入 GCS `pkg-cache` 前置比对已发布 `INDEX.v2`，同 `version`/`revision` 下 `manifest_sha256` 变化时直接拒写并提示 bump `revision` |
-| `OSPKG-12` | **P1 · 大包下载可靠性不足**：OPI6P `ospkg upgrade fonts` 直接报 `download failed for fonts`；`ospkg_fetch.c` 中 `curl --max-time 30` 无重试 | 为 `ospkg_fetch.c` 增加可配置超时、有限重试以及更明确的错误诊断（HTTP 状态码 / curl 退出码） |
-| `OSPKG-13` | **P1 · `ospkg_v2_e2e.py` 串口时序抖动**：Run `53101284974` 的 `acceptance (x86_64-clang)` 因 `dhcp_coarse_tmr()` 日志打断命令回显导致 `missing command markers`（重跑即过，浪费约 14 分钟） | 在 `qemutests/ospkg_v2_e2e.py` 给串口发命令增加短分片 pacing，或隔离 DHCP 调试日志对 marker 解析的干扰 |
+| `OSPKG-11` ✅ | **P1 · `os01-packages` 重建产物未强制 bump 上游 `revision`**：Run `53096336475` 中 `busybox`/`curl` 在 libc 更新后产物哈希变化但 `revision` 仍为 `3`（通过 `os01-packages` PR #9/#10 解决） | **已闭环（M5，跨仓 `os01-packages`）**：`pkg_cache.py` 新增 `RevisionConflictError`、`check_published_revision_conflict()`（拉取 `stable`/`testing` 已发布 `INDEX.v2` 并比对 `pkg-cache/by-version/` 及 `latest/` 纯上游基线，同 `revision` 下输出摘要变化或回退时零上传拒写）与 `check-revision-conflict` CLI，并接入 `os01-packages/.github/workflows/packages.yml` |
+| `OSPKG-12` ✅ | **P1 · 大包下载可靠性不足**：OPI6P `ospkg upgrade fonts` 直接报 `download failed for fonts`；`ospkg_fetch.c` 中 `curl --max-time 30` 无重试 | **已闭环（M6）**：`ospkg_fetch.c` 升级为 `--connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 300/60`、最多 2 次指数退避重试（仅对瞬态网络/429/5xx 重试，4xx/超限快速失败）、双非阻塞管道 `poll()` 收集 `stderr` 诊断；`main.c` 支持 `--timeout` / `--retries` 与 `OSPKG_FETCH_TIMEOUT` / `OSPKG_FETCH_RETRIES` |
+| `OSPKG-13` ✅ | **P1 · `ospkg_v2_e2e.py` 串口时序抖动**：Run `53101284974` 的 `acceptance (x86_64-clang)` 因 `dhcp_coarse_tmr()` 日志打断命令回显导致 `missing command markers`（重跑即过，浪费约 14 分钟） | **已闭环（M6）**：`kernel/include/net/lwipopts.h` 将 `DHCP_DEBUG` 改为默认关闭（通过 `OS01_LWIP_DHCP_DEBUG` 按需开启）；`qemutests/ospkg_v2_e2e.py` 收紧 `x86_64` 串口分片 pacing（16B/10ms）并将命令起止 marker 锚定到行首 |
 | `OSPKG-14` ✅ | **P2 · 错误输出末尾字面量 `\n` 细节缺陷**：真机升级冲突报错打印为 `libgui and gui-libs\n#`（换行符被转义为字面量） | **已闭环（M4）**：修复 `user/ospkg/ospkg_apply.c` 中 43 处 `\\n` 笔误，并在 `tools/tests/test_pkg_mk_repo.py` 新增静态防回归检查 |
 
 ## P2 aarch64 适配
