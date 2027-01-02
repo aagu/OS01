@@ -571,8 +571,8 @@ TEST_FUNC(kernel_tick_charges_stime_and_prof_only)
     assert_eq((uint64_t)1, itimer_fixture_user.stime_ticks);
     assert_eq((uint64_t)2, itimer_fixture_user.it_virt_expire_ticks);
     assert_eq((uint64_t)0, itimer_fixture_user.it_prof_expire_ticks);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) == 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGPROF - 1))) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGVTALRM - 1))) == 0);
 }
 
 TEST_FUNC(user_tick_charges_utime_and_both_timers)
@@ -587,8 +587,8 @@ TEST_FUNC(user_tick_charges_utime_and_both_timers)
     assert_eq((uint64_t)0, itimer_fixture_user.stime_ticks);
     assert_eq((uint64_t)0, itimer_fixture_user.it_virt_expire_ticks);
     assert_eq((uint64_t)0, itimer_fixture_user.it_prof_expire_ticks);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) != 0);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGVTALRM - 1))) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGPROF - 1))) != 0);
 }
 
 TEST_FUNC(idle_does_not_charge_original_task)
@@ -651,16 +651,16 @@ TEST_FUNC(periodic_reload_works_for_virt_and_prof)
     sched_account_tick(true);
     assert_eq((uint64_t)1, itimer_fixture_user.it_virt_expire_ticks);
     assert_eq((uint64_t)3, itimer_fixture_user.it_prof_expire_ticks);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) == 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGPROF - 1))) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGVTALRM - 1))) == 0);
 
     /* Tick 2 (user): virt fires -> reload 4, prof=2 */
     itimer_fixture_user.signal = 0;
     sched_account_tick(true);
     assert_eq((uint64_t)4, itimer_fixture_user.it_virt_expire_ticks);
     assert_eq((uint64_t)2, itimer_fixture_user.it_prof_expire_ticks);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) != 0);
-    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) == 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGVTALRM - 1))) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << (SIGPROF - 1))) == 0);
 }
 
 /* ── Per-case setup for shuffle isolation ────────────────────────── */

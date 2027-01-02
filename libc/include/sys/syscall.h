@@ -115,6 +115,8 @@
 #define SYS_mount         101  // mount(source, target, fstype, mountflags, data)
 #define SYS_umount2       102  // umount2(target, flags)
 #define SYS_clock_settime 103  // clock_settime(clk_id, tp)
+#define SYS_sigaction     104  // sigaction(signum, act, oldact, sigsetsize)
+#define SYS_sigqueue      105  // sigqueue(pid, sig, sigval_raw)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -147,6 +149,8 @@ _Static_assert(SYS_pledge == 100, "SYS_pledge drift vs kernel/include/uapi/sysca
 _Static_assert(SYS_mount == 101, "SYS_mount drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_umount2 == 102, "SYS_umount2 drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_clock_settime == 103, "SYS_clock_settime drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_sigaction == 104, "SYS_sigaction drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_sigqueue == 105, "SYS_sigqueue drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer

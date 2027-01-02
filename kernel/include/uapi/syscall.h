@@ -128,6 +128,8 @@
 #define SYS_mount         101  // mount(source, target, fstype, mountflags, data)
 #define SYS_umount2       102  // umount2(target, flags)
 #define SYS_clock_settime 103  // clock_settime(clk_id, tp)
+#define SYS_sigaction     104  // sigaction(signum, act, oldact, sigsetsize)
+#define SYS_sigqueue      105  // sigqueue(pid, sig, sigval_raw)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

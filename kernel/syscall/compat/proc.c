@@ -4,6 +4,7 @@
 #include <uapi/resource.h>
 #include <uapi/futex.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <sched/resource.h>
 #include <sched/thread.h>
 #include <uapi/thread.h>
@@ -34,8 +35,36 @@ int64_t compat_sys_rt_sigaction(syscall_ctx_t *ctx)
     if (ctx->args[3] != 8)
         return -EINVAL;
 
-    ctx->nr = SYS_signal;
+    ctx->nr = SYS_sigaction;
     return syscall_dispatch(ctx);
+}
+
+int64_t compat_sys_rt_sigqueueinfo(syscall_ctx_t *ctx)
+{
+    int64_t pid = (int64_t)ctx->args[0];
+    int sig = (int)ctx->args[1];
+    const siginfo_t *uinfo = (const siginfo_t *)(uintptr_t)ctx->args[2];
+
+    if (pid <= 0 || sig < 0 || sig >= NSIG)
+        return -EINVAL;
+    if (!uinfo || !syscall_check_user_range((uint64_t)(uintptr_t)uinfo, sizeof(siginfo_t), false))
+        return -EFAULT;
+
+    siginfo_t kinfo;
+    if (copy_from_user_ft(&kinfo, uinfo, sizeof(kinfo)) < 0)
+        return -EFAULT;
+
+    int64_t self_pid = current->tgid ? current->tgid : current->pid;
+    if (pid != self_pid && (kinfo.si_code >= 0 || kinfo.si_code == SI_TKILL))
+        return -EPERM;
+
+    signal_info_t info = {
+        .si_code  = (int16_t)kinfo.si_code,
+        .sender_pid = kinfo.si_pid,
+        .sender_uid = kinfo.si_uid,
+        .sigval_raw = (uint64_t)(uintptr_t)kinfo.si_value.sival_ptr,
+    };
+    return task_send_signal_info(pid, sig, &info);
 }
 
 #define LINUX_CLONE_VM              0x00000100ULL

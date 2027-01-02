@@ -274,7 +274,7 @@ _Noreturn void sched_group_exit(uint64_t status)
             pos = pos->next;
             if (m == self || m->state == TASK_ZOMBIE)
                 continue;
-            __atomic_fetch_or(&m->signal, (1ULL << SIGKILL), __ATOMIC_RELEASE);
+            __atomic_fetch_or(&m->signal, (int64_t)SIG_BIT(SIGKILL), __ATOMIC_RELEASE);
             int64_t mst = __atomic_load_n(&m->state, __ATOMIC_ACQUIRE);
             if (mst == TASK_INTERRUPTIBLE || mst == TASK_STOPPED)
                 task_wake(m);
@@ -314,7 +314,7 @@ void sched_exec_drain_siblings(task_t *leader)
         pos = pos->next;
         if (m == leader || m->state == TASK_ZOMBIE)
             continue;
-        __atomic_fetch_or(&m->signal, (1ULL << SIGKILL), __ATOMIC_RELEASE);
+        __atomic_fetch_or(&m->signal, (int64_t)SIG_BIT(SIGKILL), __ATOMIC_RELEASE);
         int64_t mst = __atomic_load_n(&m->state, __ATOMIC_ACQUIRE);
         if (mst == TASK_INTERRUPTIBLE || mst == TASK_STOPPED)
             task_wake(m);

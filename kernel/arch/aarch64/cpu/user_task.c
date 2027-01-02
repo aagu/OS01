@@ -439,6 +439,12 @@ int user_task_prepare(task_t *tsk, void *arg)
     tsk->pgrp = tsk->parent->pgrp;
     tsk->session = tsk->parent->session;
     tsk->signal = 0;
+    spin_init(&tsk->sigq_lock);
+    tsk->sigq_seq = 0;
+    memset(tsk->sigq, 0, sizeof(tsk->sigq));
+    tsk->syscall_restart_pending = false;
+    tsk->syscall_restart_nr = 0;
+    tsk->syscall_restart_arg0 = 0;
     if (ctx->parent) {
         tsk->blocked = ctx->parent->blocked;
         memcpy(tsk->sighand, ctx->parent->sighand, sizeof(tsk->sighand));

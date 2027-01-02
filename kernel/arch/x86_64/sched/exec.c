@@ -301,6 +301,12 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
     tsk->blocked = 0;                        // child starts with empty blocked mask
     tsk->counter = 1;
     tsk->signal = 0;
+    spin_init(&tsk->sigq_lock);
+    tsk->sigq_seq = 0;
+    memset(tsk->sigq, 0, sizeof(tsk->sigq));
+    tsk->syscall_restart_pending = false;
+    tsk->syscall_restart_nr = 0;
+    tsk->syscall_restart_arg0 = 0;
     tsk->blocked = 0;                        // user tasks start with empty blocked mask
     tsk->priority = 5;                     // 50 ms quantum at 100 Hz
     tsk->cpu = target;                     // determined by placement policy

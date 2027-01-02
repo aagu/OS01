@@ -5,6 +5,7 @@
 #if defined(OS01_SELFTEST)
 
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <tty/tty.h>
 #include <core/printk.h>
 #include <arch/irq.h>
@@ -26,7 +27,7 @@ static uint64_t vintr_thread_fn(uint64_t arg)
             spin_unlock_irqrestore(&task_list_lock, flags);
             break;
         }
-        if (current->signal & (1ULL << SIGINT)) {
+        if (current->signal & SIG_BIT(SIGINT)) {
             // Check the wake transition here: on another CPU the observer
             // may only see our subsequent release-wait sleep state.
             __atomic_store_n(&vintr_seen,

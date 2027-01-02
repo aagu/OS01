@@ -105,6 +105,8 @@
 #define SYS_fsync         78   // fsync(fd)
 #define SYS_arch_prctl    79   // arch_prctl(op, arg) — raw FS base control
 #define SYS_clock_settime 103  // clock_settime(clk_id, tp)
+#define SYS_sigaction     104  // sigaction(signum, act, oldact, sigsetsize)
+#define SYS_sigqueue      105  // sigqueue(pid, sig, sigval_raw)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

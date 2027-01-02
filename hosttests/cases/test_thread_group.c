@@ -54,7 +54,7 @@ void sched_signal_post_locked(task_t *t, int sig)
 {
     if (!t || sig <= 0 || sig >= NSIG)
         return;
-    t->signal |= (1LL << sig);
+    t->signal |= (1LL << (sig - 1));
     if (t->state == TASK_INTERRUPTIBLE || t->state == TASK_STOPPED)
         task_wake(t);
 }
@@ -242,7 +242,7 @@ static void test_tgkill_targeting(void)
 
     assert_eq(sched_tgkill(999, 101, SIGUSR1), -ESRCH);
     assert_eq(sched_tgkill(100, 101, SIGUSR1), 0);
-    assert_true((worker.signal & (1ULL << SIGUSR1)) != 0);
+    assert_true((worker.signal & (1ULL << (SIGUSR1 - 1))) != 0);
     assert_eq(g_wake_count, 1);
     assert_true(g_last_woken == &worker);
     assert_eq(leader.signal, 0);

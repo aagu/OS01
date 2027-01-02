@@ -411,13 +411,14 @@ int64_t sys_native_kill(syscall_ctx_t *ctx)
     return signal_pgrp(-pid, sig);
 }
 
-int64_t sys_native_signal(syscall_ctx_t *ctx)
+static int64_t do_sigaction(int signum, const struct sigaction *act,
+                            struct sigaction *oldact, bool strict_unmaskable)
 {
-    int signum = (int)ctx->args[0];
-    const struct sigaction *act = (const struct sigaction *)(uintptr_t)ctx->args[1];
-    struct sigaction *oldact = (struct sigaction *)(uintptr_t)ctx->args[2];
-
     if (signum < 1 || signum >= NSIG)
+        return -EINVAL;
+
+    if (strict_unmaskable && act != NULL &&
+        (signum == SIGKILL || signum == SIGSTOP))
         return -EINVAL;
 
     struct sigaction kact;
@@ -453,6 +454,42 @@ int64_t sys_native_signal(syscall_ctx_t *ctx)
         current->sighand[signum].sa_mask     = kact.sa_mask;
     }
     return 0;
+}
+
+int64_t sys_native_signal(syscall_ctx_t *ctx)
+{
+    return do_sigaction((int)ctx->args[0],
+                        (const struct sigaction *)(uintptr_t)ctx->args[1],
+                        (struct sigaction *)(uintptr_t)ctx->args[2],
+                        false);
+}
+
+int64_t sys_native_sigaction(syscall_ctx_t *ctx)
+{
+    if (ctx->args[3] != sizeof(uint64_t))
+        return -EINVAL;
+    return do_sigaction((int)ctx->args[0],
+                        (const struct sigaction *)(uintptr_t)ctx->args[1],
+                        (struct sigaction *)(uintptr_t)ctx->args[2],
+                        true);
+}
+
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx)
+{
+    int64_t pid = (int64_t)ctx->args[0];
+    int sig = (int)ctx->args[1];
+    uint64_t val = ctx->args[2];
+
+    if (pid <= 0 || sig < 0 || sig >= NSIG)
+        return -EINVAL;
+
+    signal_info_t info = {
+        .si_code  = SI_QUEUE,
+        .sender_pid   = (int32_t)(current->tgid ? current->tgid : current->pid),
+        .sender_uid   = 0,
+        .sigval_raw = val,
+    };
+    return task_send_signal_info(pid, sig, &info);
 }
 
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx)

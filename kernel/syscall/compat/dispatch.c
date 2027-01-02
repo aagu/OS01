@@ -57,6 +57,8 @@ int64_t compat_linux_dispatch(syscall_ctx_t *ctx)
         return compat_sys_geteuid(ctx);
     case 108:
         return compat_sys_getegid(ctx);
+    case 129:
+        return compat_sys_rt_sigqueueinfo(ctx);
     case 202:
         return compat_sys_futex(ctx);
     case 218:

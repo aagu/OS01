@@ -81,7 +81,9 @@
 #define SIGTTOU  22
 #define SIGURG   23
 #define SIGWINCH 28
-#define NSIG     32
+#define SIGRTMIN_KERNEL 32
+#define SIGRTMAX_KERNEL 64
+#define NSIG     65
 #endif
 
 #include <uapi/time.h>
@@ -304,7 +306,23 @@ typedef struct task_struct {
     bool     wait_stop_pending;
     bool     wait_cont_pending;
     int      waited_options;
+    spinlock_T sigq_lock;
+    uint32_t   sigq_seq;
+    struct sigqueue_entry {
+        uint8_t  used;
+        uint8_t  sig;
+        int16_t  si_code;
+        int32_t  sender_pid;
+        uint32_t sender_uid;
+        uint32_t seq;
+        uint64_t sigval_raw;
+    } sigq[32];
+    bool     syscall_restart_pending;
+    uint64_t syscall_restart_nr;
+    uint64_t syscall_restart_arg0;
 } task_t;
+#define OS01_SIGQUEUE_MAX 32
+typedef struct sigqueue_entry sigqueue_entry_t;
 
 typedef union task_union {
     task_t task;

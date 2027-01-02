@@ -16,6 +16,7 @@
 #include <syscall/dispatch.h>
 #include <syscall/resource.h>
 #include <uapi/syscall.h>
+#include <sched/signal.h>
 #include <uapi/resource.h>
 #include <uapi/futex.h>
 #include <uapi/thread.h>
@@ -70,6 +71,20 @@ int64_t sys_native_wait4(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return
 int64_t sys_native_exec(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_kill(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_signal(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return 12345; }
+int64_t sys_native_sigaction(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return 12345; }
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return 12345; }
+
+static int64_t last_sigqueue_pid;
+static int last_sigqueue_sig;
+static signal_info_t last_sigqueue_info;
+static int64_t mock_sigqueue_ret = 0;
+int64_t task_send_signal_info(int64_t pid, int sig, const signal_info_t *info)
+{
+    last_sigqueue_pid = pid;
+    last_sigqueue_sig = sig;
+    if (info) last_sigqueue_info = *info;
+    return mock_sigqueue_ret;
+}
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_sigreturn(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_getpid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
@@ -325,8 +340,8 @@ static int run_compat_linux_dispatch(void)
         .args = { 2, 0x1000, 0x2000, 8 }, // arg[3] = 8 (valid)
     };
     last_dispatched_ctx = NULL;
-    if (compat_linux_dispatch(&ctx) != 12345 || ctx.nr != SYS_signal) {
-        printf("FAIL: rt_sigaction with sigsetsize == 8 must remap to SYS_signal\n");
+    if (compat_linux_dispatch(&ctx) != 12345 || ctx.nr != SYS_sigaction) {
+        printf("FAIL: rt_sigaction with sigsetsize == 8 must remap to SYS_sigaction\n");
         return 1;
     }
 
@@ -620,6 +635,44 @@ static int run_compat_linux_dispatch(void)
         return 1;
     }
     compat_fake_task.pledge_deny_mask = 0;
+
+    /* 15. Test rt_sigaction (nr 13) and rt_sigqueueinfo (nr 129) */
+    ctx = (syscall_ctx_t){
+        .nr = 13,
+        .args = { SIGUSR1, 0x1000, 0x2000, 8, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_sigaction ||
+        ctx.args[0] != SIGUSR1) {
+        printf("FAIL: rt_sigaction (nr 13) must dispatch to SYS_sigaction\n");
+        return 1;
+    }
+
+    siginfo_t sq_info;
+    memset(&sq_info, 0, sizeof(sq_info));
+    sq_info.si_signo = SIGRTMIN_KERNEL + 2;
+    sq_info.si_code = SI_QUEUE;
+    sq_info.si_pid = 777;
+    sq_info.si_uid = 0;
+    sq_info.si_value.sival_int = 0x1234;
+    ctx = (syscall_ctx_t){
+        .nr = 129,
+        .args = { 42, SIGRTMIN_KERNEL + 2, (uint64_t)(uintptr_t)&sq_info, 0, 0, 0 },
+    };
+    mock_sigqueue_ret = 0;
+    last_sigqueue_pid = -1;
+    last_sigqueue_sig = -1;
+    if (compat_linux_dispatch(&ctx) != 0 ||
+        last_sigqueue_pid != 42 ||
+        last_sigqueue_sig != SIGRTMIN_KERNEL + 2 ||
+        last_sigqueue_info.si_code != SI_QUEUE ||
+        last_sigqueue_info.sender_pid != 777 ||
+        last_sigqueue_info.sigval_raw != 0x1234ULL) {
+        printf("FAIL: rt_sigqueueinfo (nr 129) must forward siginfo to task_send_signal_info\n");
+        return 1;
+    }
 
     puts("test_compat_linux: PASS");
     return 0;

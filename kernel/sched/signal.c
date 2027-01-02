@@ -2,9 +2,51 @@
 #include <sched/thread.h>
 #include <sched/signal.h>
 #include <sched/internal.h>
+#include <uapi/syscall.h>
+#include <uapi/futex.h>
 #include <arch/spinlock.h>
 #include <errno.h>
 #include <kernel.h>
+
+static void signal_drain_and_clear_mask(struct task_struct *task, uint64_t mask)
+{
+    uint64_t flags = spin_lock_irqsave(&task->sigq_lock);
+    for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+        if (task->sigq[i].used &&
+            task->sigq[i].sig >= 1 && task->sigq[i].sig < NSIG &&
+            (SIG_BIT(task->sigq[i].sig) & mask)) {
+            task->sigq[i].used = 0;
+        }
+    }
+    __atomic_fetch_and(&task->signal, ~(int64_t)mask, __ATOMIC_ACQ_REL);
+    spin_unlock_irqrestore(&task->sigq_lock, flags);
+}
+
+static void signal_store_coalesced_locked(struct task_struct *target, int sig,
+                                          const signal_info_t *info)
+{
+    if (!info)
+        return;
+    int free_slot = -1;
+    for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+        if (target->sigq[i].used) {
+            if (target->sigq[i].sig == (uint8_t)sig)
+                return; /* standard signal coalescing: keep first queued info */
+        } else if (free_slot < 0) {
+            free_slot = i;
+        }
+    }
+    if (free_slot >= 0) {
+        sigqueue_entry_t *e = &target->sigq[free_slot];
+        e->used = 1;
+        e->sig = (uint8_t)sig;
+        e->si_code = info->si_code;
+        e->sender_pid = info->sender_pid;
+        e->sender_uid = info->sender_uid;
+        e->seq = ++target->sigq_seq;
+        e->sigval_raw = info->sigval_raw;
+    }
+}
 
 uint64_t signal_abort_mask(const struct task_struct *owner)
 {
@@ -13,8 +55,9 @@ uint64_t signal_abort_mask(const struct task_struct *owner)
 
     uint64_t mask = 0;
     for (int sig = 1; sig < NSIG; sig++) {
+        uint64_t bit = SIG_BIT(sig);
         if (sig != SIGKILL && sig != SIGSTOP &&
-            (owner->blocked & (1ULL << (sig - 1)))) {
+            ((uint64_t)owner->blocked & bit)) {
             continue;
         }
 
@@ -29,7 +72,7 @@ uint64_t signal_abort_mask(const struct task_struct *owner)
                 continue;
         }
 
-        mask |= (1ULL << sig);
+        mask |= bit;
     }
     return mask;
 }
@@ -55,10 +98,11 @@ bool signal_pending_fatal_for(const struct task_struct *owner)
         return false;
 
     for (int sig = 1; sig < NSIG; sig++) {
-        if (!(pending & (1ULL << sig)))
+        uint64_t bit = SIG_BIT(sig);
+        if (!(pending & bit))
             continue;
         if (sig != SIGKILL && sig != SIGSTOP &&
-            (owner->blocked & (1ULL << (sig - 1))))
+            ((uint64_t)owner->blocked & bit))
             continue;
         if (owner->sighand[sig].sa_handler != SIG_DFL)
             continue;
@@ -79,9 +123,9 @@ static uint64_t signal_deliverable_bits(const struct task_struct *task)
 {
     uint64_t pending = (uint64_t)__atomic_load_n(&task->signal,
                                                  __ATOMIC_ACQUIRE);
-    uint64_t unblocked = ~(((uint64_t)task->blocked) << 1) |
-                         (1ULL << SIGKILL) | (1ULL << SIGSTOP);
-    return pending & unblocked & ((1ULL << NSIG) - 2ULL);
+    uint64_t unblocked = ~((uint64_t)task->blocked) |
+                         SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP);
+    return pending & unblocked;
 }
 
 void signal_clear_ignored(struct task_struct *task)
@@ -93,22 +137,29 @@ void signal_clear_ignored(struct task_struct *task)
     if (!deliverable)
         return;
 
+    uint64_t clear_mask = 0;
     for (int sig = 1; sig < NSIG; sig++) {
-        if (!(deliverable & (1ULL << sig)))
+        uint64_t bit = SIG_BIT(sig);
+        if (!(deliverable & bit))
             continue;
         void (*handler)(int) = task->sighand[sig].sa_handler;
         if (handler == SIG_IGN && sig != SIGKILL && sig != SIGSTOP) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            clear_mask |= bit;
         } else if (handler == SIG_DFL &&
                    (signal_is_default_ignored(sig) || task->pid == 1)) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            clear_mask |= bit;
         }
     }
+    if (clear_mask)
+        signal_drain_and_clear_mask(task, clear_mask);
 }
 
 struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
 {
-    struct signal_delivery_action act = { .kind = SIGNAL_ACTION_NONE };
+    struct signal_delivery_action act = {
+        .kind = SIGNAL_ACTION_NONE,
+        .sigq_slot = -1,
+    };
     if (!task)
         return act;
 
@@ -116,8 +167,8 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
         uint64_t deliverable = signal_deliverable_bits(task);
 
         /* Priority 1: SIGKILL always wins, even during group stop. */
-        if (deliverable & (1ULL << SIGKILL)) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << SIGKILL), __ATOMIC_ACQ_REL);
+        if (deliverable & SIG_BIT(SIGKILL)) {
+            signal_drain_and_clear_mask(task, SIG_BIT(SIGKILL));
             if (task->pid == 1)
                 continue;
             act.kind = SIGNAL_ACTION_TERMINATE;
@@ -139,13 +190,13 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
         if (!deliverable)
             return act;
 
-        int sig = __builtin_ctzll(deliverable);
+        int sig = __builtin_ctzll(deliverable) + 1;
         uint32_t cont_seq = task->tg
             ? __atomic_load_n(&task->tg->cont_seq, __ATOMIC_ACQUIRE)
             : __atomic_load_n(&task->cont_seq, __ATOMIC_ACQUIRE);
 
         if (sig == SIGSTOP) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << SIGSTOP), __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(task, SIG_BIT(SIGSTOP));
             if (task->pid == 1)
                 continue;
             act.kind = SIGNAL_ACTION_STOP;
@@ -156,12 +207,12 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
 
         void (*handler)(int) = task->sighand[sig].sa_handler;
         if (handler == SIG_IGN) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(task, SIG_BIT(sig));
             continue;
         }
 
         if (handler == SIG_DFL) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(task, SIG_BIT(sig));
             if (signal_is_default_ignored(sig) || task->pid == 1)
                 continue;
             if (signal_is_stop_sig(sig)) {
@@ -177,7 +228,7 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
 
         void (*restorer)(void) = task->sighand[sig].sa_restorer;
         if (!restorer) {
-            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(task, SIG_BIT(sig));
             if (task->pid == 1)
                 continue;
             act.kind = SIGNAL_ACTION_NO_RESTORER;
@@ -190,29 +241,90 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
         act.handler = handler;
         act.restorer = restorer;
         act.sa_mask = (uint64_t)task->sighand[sig].sa_mask;
+        act.sa_flags = (uint64_t)task->sighand[sig].sa_flags;
+        act.si_code = SI_USER;
+        act.sender_pid = 0;
+        act.sender_uid = 0;
+        act.sigval_raw = 0;
+        act.sigq_slot = -1;
+        act.sigq_seq = 0;
+
+        /* Select oldest FIFO entry for @sig (if any) under sigq_lock. */
+        uint64_t qf = spin_lock_irqsave(&task->sigq_lock);
+        int best_slot = -1;
+        uint32_t best_seq = 0;
+        for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+            if (!task->sigq[i].used || task->sigq[i].sig != (uint8_t)sig)
+                continue;
+            if (best_slot < 0 ||
+                (int32_t)(task->sigq[i].seq - best_seq) < 0) {
+                best_slot = i;
+                best_seq = task->sigq[i].seq;
+            }
+        }
+        if (best_slot >= 0) {
+            const sigqueue_entry_t *e = &task->sigq[best_slot];
+            act.si_code = e->si_code;
+            act.sender_pid = e->sender_pid;
+            act.sender_uid = e->sender_uid;
+            act.sigval_raw = e->sigval_raw;
+            act.sigq_slot = (int8_t)best_slot;
+            act.sigq_seq = e->seq;
+        }
+        spin_unlock_irqrestore(&task->sigq_lock, qf);
+
         return act;
     }
 }
 
-void signal_commit_handler(struct task_struct *task, int sig, uint64_t sa_mask)
+void signal_commit_handler(struct task_struct *task,
+                           const struct signal_delivery_action *act)
 {
-    if (!task || sig <= 0 || sig >= NSIG)
+    if (!task || !act || act->sig <= 0 || act->sig >= NSIG)
         return;
 
-    uint64_t add_mask = (1ULL << (sig - 1)) | sa_mask;
-    add_mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
+    int sig = act->sig;
+
+    uint64_t qf = spin_lock_irqsave(&task->sigq_lock);
+    if (act->sigq_slot >= 0 && act->sigq_slot < OS01_SIGQUEUE_MAX) {
+        sigqueue_entry_t *e = &task->sigq[act->sigq_slot];
+        if (e->used && e->sig == (uint8_t)sig && e->seq == act->sigq_seq)
+            e->used = 0;
+    }
+    bool more_pending = false;
+    for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+        if (task->sigq[i].used && task->sigq[i].sig == (uint8_t)sig) {
+            more_pending = true;
+            break;
+        }
+    }
+    if (!more_pending)
+        __atomic_fetch_and(&task->signal, ~(int64_t)SIG_BIT(sig), __ATOMIC_ACQ_REL);
+    spin_unlock_irqrestore(&task->sigq_lock, qf);
+
+    uint64_t add_mask = act->sa_mask;
+    if (!(act->sa_flags & SA_NODEFER))
+        add_mask |= SIG_BIT(sig);
+    add_mask &= ~(SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP));
     task->blocked |= (int64_t)add_mask;
-    __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+
+    if (act->sa_flags & SA_RESETHAND) {
+        task->sighand[sig].sa_handler = SIG_DFL;
+        task->sighand[sig].sa_flags = 0;
+        task->sighand[sig].sa_mask = 0;
+        task->sighand[sig].sa_restorer = NULL;
+    }
 }
 
 /* Unified signal posting helper.  Caller MUST hold task_list_lock.
- * Lock order: task_list_lock -> tg->lock -> rq->rq_lock (via task_wake). */
-void sched_signal_post_locked(task_t *target, int sig)
+ * Lock order: task_list_lock -> tg->lock -> sigq_lock (leaf) / rq->rq_lock (via task_wake). */
+int sched_signal_post_info_locked(task_t *target, int sig,
+                                  const signal_info_t *info)
 {
     if (!target || sig <= 0 || sig >= NSIG)
-        return;
+        return -EINVAL;
     if (target->flags & PF_KTHREAD)
-        return;
+        return -EPERM;
 
     thread_group_t *tg = target->tg;
 
@@ -234,7 +346,7 @@ void sched_signal_post_locked(task_t *target, int sig)
                 pos = pos->next;
                 if (m->state == TASK_ZOMBIE)
                     continue;
-                __atomic_fetch_and(&m->signal, ~SIGNAL_STOP_MASK, __ATOMIC_ACQ_REL);
+                signal_drain_and_clear_mask(m, SIGNAL_STOP_MASK);
                 if (__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == TASK_STOPPED) {
                     was_stopped = true;
                     task_wake(m);
@@ -243,7 +355,7 @@ void sched_signal_post_locked(task_t *target, int sig)
             spin_unlock_irqrestore(&tg->lock, tgf);
         } else {
             __atomic_fetch_add(&target->cont_seq, 1, __ATOMIC_ACQ_REL);
-            __atomic_fetch_and(&target->signal, ~SIGNAL_STOP_MASK, __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(target, SIGNAL_STOP_MASK);
             if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_STOPPED) {
                 was_stopped = true;
                 task_wake(target);
@@ -258,13 +370,16 @@ void sched_signal_post_locked(task_t *target, int sig)
 
         void (*handler)(int) = target->sighand[SIGCONT].sa_handler;
         if (handler != SIG_DFL && handler != SIG_IGN) {
-            __atomic_fetch_or(&target->signal, (1ULL << SIGCONT), __ATOMIC_RELEASE);
+            uint64_t qf = spin_lock_irqsave(&target->sigq_lock);
+            signal_store_coalesced_locked(target, SIGCONT, info);
+            __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(SIGCONT), __ATOMIC_RELEASE);
+            spin_unlock_irqrestore(&target->sigq_lock, qf);
             if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE &&
-                !(target->blocked & (1ULL << (SIGCONT - 1)))) {
+                !((uint64_t)target->blocked & SIG_BIT(SIGCONT))) {
                 task_wake(target);
             }
         }
-        return;
+        return 0;
     }
 
     if (signal_is_stop_sig(sig)) {
@@ -275,20 +390,23 @@ void sched_signal_post_locked(task_t *target, int sig)
                 task_t *m = container_of(pos, task_t, tg_node);
                 pos = pos->next;
                 if (m->state != TASK_ZOMBIE)
-                    __atomic_fetch_and(&m->signal, ~(1ULL << SIGCONT), __ATOMIC_ACQ_REL);
+                    signal_drain_and_clear_mask(m, SIG_BIT(SIGCONT));
             }
             spin_unlock_irqrestore(&tg->lock, tgf);
         } else {
-            __atomic_fetch_and(&target->signal, ~(1ULL << SIGCONT), __ATOMIC_ACQ_REL);
+            signal_drain_and_clear_mask(target, SIG_BIT(SIGCONT));
         }
 
-        __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
+        uint64_t qf = spin_lock_irqsave(&target->sigq_lock);
+        signal_store_coalesced_locked(target, sig, info);
+        __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(sig), __ATOMIC_RELEASE);
+        spin_unlock_irqrestore(&target->sigq_lock, qf);
 
         if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE &&
             target->pid != 1) {
             bool wake = (sig == SIGSTOP);
             if (!wake) {
-                bool blocked = (target->blocked & (1ULL << (sig - 1))) != 0;
+                bool blocked = ((uint64_t)target->blocked & SIG_BIT(sig)) != 0;
                 void (*handler)(int) = target->sighand[sig].sa_handler;
                 if (!blocked && handler != SIG_IGN)
                     wake = true;
@@ -296,11 +414,13 @@ void sched_signal_post_locked(task_t *target, int sig)
             if (wake)
                 task_wake(target);
         }
-        return;
+        return 0;
     }
 
     if (sig == SIGKILL) {
-        __atomic_fetch_or(&target->signal, (1ULL << SIGKILL), __ATOMIC_RELEASE);
+        uint64_t qf = spin_lock_irqsave(&target->sigq_lock);
+        __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(SIGKILL), __ATOMIC_RELEASE);
+        spin_unlock_irqrestore(&target->sigq_lock, qf);
         if (tg) {
             uint64_t tgf = spin_lock_irqsave(&tg->lock);
             tg->group_stop_active = false;
@@ -321,24 +441,68 @@ void sched_signal_post_locked(task_t *target, int sig)
             if (st == TASK_INTERRUPTIBLE || st == TASK_STOPPED)
                 task_wake(target);
         }
-        return;
+        return 0;
     }
 
-    /* Other signals: set pending bit; wake TASK_INTERRUPTIBLE only (never TASK_STOPPED). */
-    __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
+    /* Real-time signals (32..64): FIFO per-instance enqueue up to OS01_SIGQUEUE_MAX. */
+    if (sig >= SIGRTMIN_KERNEL && sig <= SIGRTMAX_KERNEL) {
+        uint64_t qf = spin_lock_irqsave(&target->sigq_lock);
+        int free_slot = -1;
+        for (int i = 0; i < OS01_SIGQUEUE_MAX; i++) {
+            if (!target->sigq[i].used) {
+                free_slot = i;
+                break;
+            }
+        }
+        if (free_slot < 0) {
+            if (info && info->si_code == SI_QUEUE) {
+                spin_unlock_irqrestore(&target->sigq_lock, qf);
+                return -EAGAIN;
+            }
+            /* Non-queued kill() fallback: keep pending bit set so signal isn't lost. */
+            __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(sig), __ATOMIC_RELEASE);
+            spin_unlock_irqrestore(&target->sigq_lock, qf);
+            if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE)
+                task_wake(target);
+            return 0;
+        }
+        sigqueue_entry_t *e = &target->sigq[free_slot];
+        e->used = 1;
+        e->sig = (uint8_t)sig;
+        e->si_code = info ? info->si_code : SI_USER;
+        e->sender_pid = info ? info->sender_pid : 0;
+        e->sender_uid = info ? info->sender_uid : 0;
+        e->seq = ++target->sigq_seq;
+        e->sigval_raw = info ? info->sigval_raw : 0;
+        __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(sig), __ATOMIC_RELEASE);
+        spin_unlock_irqrestore(&target->sigq_lock, qf);
+        if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE)
+            task_wake(target);
+        return 0;
+    }
+
+    /* Other standard signals (1..31): coalesce info, set pending bit, wake TASK_INTERRUPTIBLE. */
+    uint64_t qf = spin_lock_irqsave(&target->sigq_lock);
+    signal_store_coalesced_locked(target, sig, info);
+    __atomic_fetch_or(&target->signal, (int64_t)SIG_BIT(sig), __ATOMIC_RELEASE);
+    spin_unlock_irqrestore(&target->sigq_lock, qf);
     if (__atomic_load_n(&target->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE)
         task_wake(target);
+    return 0;
 }
 
-// ── task_send_signal ────────────────────────────────────────
-// SMP-safe signal delivery: find task by pid under
-// task_list_lock, check PF_KTHREAD / init protection,
-// set signal bit, wake if interruptible.
-int task_send_signal(int pid, int sig)
+void sched_signal_post_locked(task_t *target, int sig)
 {
-    int ret = 0;
+    (void)sched_signal_post_info_locked(target, sig, NULL);
+}
+
+int64_t task_send_signal_info(int64_t pid, int sig, const signal_info_t *info)
+{
+    if (sig < 0 || sig >= NSIG)
+        return -EINVAL;
+    int64_t ret = 0;
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    task_t *target = task_find_by_pid_locked(pid);
+    task_t *target = task_find_by_pid_locked((int)pid);
     if (!target) {
         ret = -ESRCH;
     } else if (target->flags & PF_KTHREAD) {
@@ -358,10 +522,19 @@ int task_send_signal(int pid, int sig)
             }
             spin_unlock_irqrestore(&tg->lock, tgf);
         }
-        sched_signal_post_locked(target, sig);
+        ret = sched_signal_post_info_locked(target, sig, info);
     }
     spin_unlock_irqrestore(&task_list_lock, tl_flags);
     return ret;
+}
+
+// ── task_send_signal ────────────────────────────────────────
+// SMP-safe signal delivery: find task by pid under
+// task_list_lock, check PF_KTHREAD / init protection,
+// set signal bit, wake if interruptible.
+int task_send_signal(int pid, int sig)
+{
+    return (int)task_send_signal_info(pid, sig, NULL);
 }
 
 // ── signal_pgrp ───────────────────────────────────────────
@@ -415,3 +588,28 @@ int signal_pgrp(pid_t target, int sig)
     spin_unlock_irqrestore(&task_list_lock, flags);
     return matched > 0 ? 0 : -ESRCH;
 }
+
+bool syscall_is_restartable(uint64_t nr, uint64_t arg1, uint64_t arg3)
+{
+    switch (nr) {
+    case SYS_read:
+    case SYS_write:
+    case SYS_readv:
+    case SYS_writev:
+    case SYS_waitpid:
+    case SYS_wait4:
+    case SYS_accept:
+    case SYS_recvfrom:
+    case SYS_sendto:
+    case SYS_recvmsg:
+    case SYS_sendmsg:
+    case SYS_fcntl:
+    case SYS_ioctl:
+        return true;
+    case SYS_futex:
+        return (arg1 == FUTEX_WAIT && arg3 == 0);
+    default:
+        return false;
+    }
+}
+

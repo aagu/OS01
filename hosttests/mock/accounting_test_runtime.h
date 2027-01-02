@@ -53,6 +53,9 @@ extern volatile uint32_t accounting_test_cpu;
 
 /* Skip the real kernel headers via their include guards. */
 #define KERNEL_TASK_H
+#ifndef SIG_BIT
+#define SIG_BIT(sig) (1ULL << ((unsigned)((sig) - 1)))
+#endif
 #define _KERNEL_PERCPU_H
 #define _KERNEL_SLAB_H    /* P3: usage[] is heap-allocated now; the
                              test TU supplies kzalloc/kfree. */

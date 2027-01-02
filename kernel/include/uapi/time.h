@@ -99,19 +99,113 @@ struct tms {
 #define SIGPWR   30
 #define SIGSYS   31
 
-#define NSIG      32
+#define SIGRTMIN_KERNEL 32
+#define SIGRTMAX_KERNEL 64
+#define NSIG      65
 
 /* Special signal handler values */
 #define SIG_DFL  ((void *)0)
 #define SIG_IGN  ((void *)1)
 
-/* sigaction structure */
+/* sigaction flags (Linux x86_64 / aarch64 ABI) */
+#ifndef SA_NOCLDSTOP
+#define SA_NOCLDSTOP  1
+#endif
+#ifndef SA_NOCLDWAIT
+#define SA_NOCLDWAIT  2
+#endif
+#ifndef SA_SIGINFO
+#define SA_SIGINFO    4
+#endif
+#ifndef SA_RESTORER
+#define SA_RESTORER   0x04000000
+#endif
+#ifndef SA_RESTART
+#define SA_RESTART    0x10000000
+#endif
+#ifndef SA_NODEFER
+#define SA_NODEFER    0x40000000
+#endif
+#ifndef SA_RESETHAND
+#define SA_RESETHAND  0x80000000
+#endif
+
+/* si_code values (Linux LP64 ABI) */
+#ifndef SI_USER
+#define SI_USER    0
+#endif
+#ifndef SI_KERNEL
+#define SI_KERNEL  0x80
+#endif
+#ifndef SI_QUEUE
+#define SI_QUEUE   (-1)
+#endif
+#ifndef SI_TIMER
+#define SI_TIMER   (-2)
+#endif
+#ifndef SI_TKILL
+#define SI_TKILL   (-6)
+#endif
+
+#ifndef _OS01_SIGINFO_DEFINED
+#define _OS01_SIGINFO_DEFINED
+union sigval {
+    int   sival_int;
+    void *sival_ptr;
+};
+
+typedef struct siginfo {
+    int si_signo;
+    int si_errno;
+    int si_code;
+    int _pad0;
+    union {
+        int _pad[28];
+        struct {
+            int32_t      _pid;
+            uint32_t     _uid;
+            union sigval _sigval;
+        } _rt;
+        struct {
+            void        *_addr;
+        } _sigfault;
+        struct {
+            int32_t      _pid;
+            uint32_t     _uid;
+            int32_t      _status;
+        } _sigchld;
+    } _sifields;
+} siginfo_t;
+
+#define si_pid    _sifields._rt._pid
+#define si_uid    _sifields._rt._uid
+#define si_value  _sifields._rt._sigval
+#define si_int    _sifields._rt._sigval.sival_int
+#define si_ptr    _sifields._rt._sigval.sival_ptr
+#define si_addr   _sifields._sigfault._addr
+#define si_status _sifields._sigchld._status
+#endif
+
+_Static_assert(sizeof(union sigval) == 8, "union sigval must be 8 bytes");
+_Static_assert(sizeof(siginfo_t) == 128, "siginfo_t must be 128 bytes");
+_Static_assert(offsetof(siginfo_t, si_signo) == 0, "siginfo_t.si_signo offset");
+_Static_assert(offsetof(siginfo_t, si_errno) == 4, "siginfo_t.si_errno offset");
+_Static_assert(offsetof(siginfo_t, si_code) == 8, "siginfo_t.si_code offset");
+_Static_assert(offsetof(siginfo_t, _sifields._rt._pid) == 16, "siginfo_t.si_pid offset");
+_Static_assert(offsetof(siginfo_t, _sifields._rt._uid) == 20, "siginfo_t.si_uid offset");
+_Static_assert(offsetof(siginfo_t, _sifields._rt._sigval) == 24, "siginfo_t.si_value offset");
+
+/* sigaction structure (32 bytes, Linux LP64 ABI) */
 struct sigaction {
-    void     (*sa_handler)(int);
+    union {
+        void (*sa_handler)(int);
+        void (*sa_sigaction)(int, siginfo_t *, void *);
+    };
     uint64_t   sa_flags;
     void     (*sa_restorer)(void);
     uint64_t   sa_mask;
 };
+_Static_assert(sizeof(struct sigaction) == 32, "struct sigaction must be 32 bytes");
 
 /* sigframe — saved on user stack by arch_do_signal_delivery,
  * restored by SYS_sigreturn.  Matches pt_regs_t layout for the

@@ -78,6 +78,9 @@
 #ifndef SIGCHLD
 #define SIGCHLD        17
 #endif
+#ifndef SIG_BIT
+#define SIG_BIT(sig)   (1ULL << ((unsigned)((sig) - 1)))
+#endif
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)

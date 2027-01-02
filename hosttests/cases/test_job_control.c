@@ -199,7 +199,7 @@ static void test_signal_classification_and_dequeue(void)
     t.cont_seq = 7;
 
     /* SIGSTOP aborts wait, is NOT fatal, dequeues SIGNAL_ACTION_STOP */
-    t.signal = (1ULL << SIGSTOP);
+    t.signal = (1ULL << (SIGSTOP - 1));
     assert_true(signal_wait_should_abort(&t));
     assert_true(!signal_pending_fatal_for(&t));
 
@@ -211,7 +211,7 @@ static void test_signal_classification_and_dequeue(void)
 
     /* SIGTSTP with SIG_IGN is ignored and does not abort wait */
     t.sighand[SIGTSTP].sa_handler = SIG_IGN;
-    t.signal = (1ULL << SIGTSTP);
+    t.signal = (1ULL << (SIGTSTP - 1));
     assert_true(!signal_wait_should_abort(&t));
     act = signal_dequeue_action(&t);
     assert_eq(act.kind, SIGNAL_ACTION_NONE);
@@ -219,7 +219,7 @@ static void test_signal_classification_and_dequeue(void)
     /* PID 1 is immune to SIG_DFL stop signals */
     task_t init_t;
     init_test_task(&init_t, 1, 1, 1, NULL);
-    init_t.signal = (1ULL << SIGSTOP) | (1ULL << SIGTSTP);
+    init_t.signal = (1ULL << (SIGSTOP - 1)) | (1ULL << (SIGTSTP - 1));
     assert_true(!signal_wait_should_abort(&init_t));
     act = signal_dequeue_action(&init_t);
     assert_eq(act.kind, SIGNAL_ACTION_NONE);
@@ -260,7 +260,7 @@ static void test_stop_cont_and_races(void)
     assert_eq(child.wait_stop_pending, false);
     assert_eq(child.wait_cont_pending, true);
     assert_eq(child.cont_seq, 1U);
-    assert_true((parent.signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((parent.signal & (1ULL << (SIGCHLD - 1))) != 0);
 
     /* cont_seq race: SIGCONT posted between dequeue and sched_do_stop */
     mock_switch_calls = 0;
@@ -276,14 +276,14 @@ static void test_stop_cont_and_races(void)
     assert_eq(child.state, TASK_RUNNING);
 
     /* Stop signal clears pending SIGCONT; SIGCONT clears pending stop signals */
-    child.signal = (1ULL << SIGCONT);
+    child.signal = (1ULL << (SIGCONT - 1));
     {
         uint64_t f = spin_lock_irqsave(&task_list_lock);
         sched_signal_post_locked(&child, SIGTSTP);
         spin_unlock_irqrestore(&task_list_lock, f);
     }
-    assert_true((child.signal & (1ULL << SIGCONT)) == 0);
-    assert_true((child.signal & (1ULL << SIGTSTP)) != 0);
+    assert_true((child.signal & (1ULL << (SIGCONT - 1))) == 0);
+    assert_true((child.signal & (1ULL << (SIGTSTP - 1))) != 0);
 
     {
         uint64_t f = spin_lock_irqsave(&task_list_lock);
@@ -387,7 +387,7 @@ static void test_waitpid_and_compat(void)
     g_stop_victim = &child1;
     mock_switch_hook = wake_victim_on_schedule;
     sched_do_stop(SIGSTOP, child1.cont_seq);
-    assert_eq((parent.signal & (1ULL << SIGCHLD)), 0ULL);
+    assert_eq((parent.signal & (1ULL << (SIGCHLD - 1))), 0ULL);
 
     /* compat_sys_wait4 option translation: Linux WUNTRACED(2) -> OS01(4) */
     syscall_ctx_t ctx;
@@ -430,7 +430,7 @@ static void test_orphan_pgrp_reparent(void)
 
     /* Stopped child in newly orphaned pgrp received SIGHUP + SIGCONT and was woken */
     assert_eq(stopped_child.parent, &init_t);
-    assert_true((stopped_child.signal & (1ULL << SIGHUP)) != 0);
+    assert_true((stopped_child.signal & (1ULL << (SIGHUP - 1))) != 0);
     assert_eq(stopped_child.state, TASK_RUNNING);
 }
 
@@ -465,7 +465,7 @@ static void test_orphan_pgrp_stop_discard(void)
     assert_eq(mock_switch_calls, 0);
     assert_eq(child.state, TASK_RUNNING);
     assert_eq(child.stop_sig, 0);
-    assert_true((leader.signal & (1ULL << SIGCHLD)) == 0);
+    assert_true((leader.signal & (1ULL << (SIGCHLD - 1))) == 0);
 
     /* SIGTTIN / SIGTTOU likewise never stop */
     sched_do_stop(SIGTTIN, child.cont_seq);
@@ -479,7 +479,7 @@ static void test_orphan_pgrp_stop_discard(void)
     sched_do_stop(SIGSTOP, child.cont_seq);
     assert_eq(mock_switch_calls, 1);
     assert_eq(child.stop_sig, SIGSTOP);
-    assert_true((leader.signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((leader.signal & (1ULL << (SIGCHLD - 1))) != 0);
 
     /* Moving the child to its own pgrp clears orphanhood — its parent
      * is in-session with a different pgrp — so SIGTSTP now stops it.
@@ -492,7 +492,7 @@ static void test_orphan_pgrp_stop_discard(void)
     sched_do_stop(SIGTSTP, child.cont_seq);
     assert_eq(mock_switch_calls, 1);
     assert_eq(child.stop_sig, SIGTSTP);
-    assert_true((leader.signal & (1ULL << SIGCHLD)) != 0);
+    assert_true((leader.signal & (1ULL << (SIGCHLD - 1))) != 0);
 
     mock_switch_hook = NULL;
     g_stop_victim = NULL;

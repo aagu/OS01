@@ -17,6 +17,10 @@
 #include <arch/spinlock.h>
 #include <time/timer.h>
 
+#ifndef SIG_BIT
+#define SIG_BIT(sig) (1ULL << ((unsigned)((sig) - 1)))
+#endif
+
 /* ── Blocker framework ─────────────────────────── */
 #define BLOCKER_NONE      0
 #define BLOCKER_WAITPID   1
@@ -166,7 +170,7 @@ typedef struct task_struct
     pid_t pgrp;       // 进程组 ID（fork 继承父；setpgid 可改）
     pid_t session;    // 会话 ID（fork 继承父；setsid 可改）
     int64_t counter; // time slice counter, used in round-robin scheduling
-    int64_t signal; // pending mask: bit N = signal N is pending (SIGINT == bit 2)
+    int64_t signal; // pending mask: bit N-1 = signal N is pending (SIGINT == bit 1)
     int64_t blocked; // blocked mask: bit N-1 = signal N is blocked (SIGINT == bit 1)
     int64_t priority; // priority, used in priority scheduling
     // ── EEVDF scheduling fields ────────────────────────
@@ -320,7 +324,26 @@ typedef struct task_struct
     bool     wait_stop_pending;  /* WUNTRACED one-shot pending report */
     bool     wait_cont_pending;  /* WCONTINUED one-shot pending report */
     int      waited_options;     /* blocker_wait(BLOCKER_WAITPID) options */
+
+    /* ── Real-time signal queue & SA_RESTART state (rt_sigaction) ──────── */
+    spinlock_T sigq_lock;        /* leaf lock protecting sigq[] + signal bits */
+    uint32_t   sigq_seq;         /* monotonic FIFO enqueue sequence */
+    struct sigqueue_entry {
+        uint8_t  used;
+        uint8_t  sig;            /* 1..64 */
+        int16_t  si_code;
+        int32_t  sender_pid;
+        uint32_t sender_uid;
+        uint32_t seq;
+        uint64_t sigval_raw;     /* union sigval raw 64-bit payload */
+    } sigq[32];                  /* OS01_SIGQUEUE_MAX inline entries */
+    bool     syscall_restart_pending;
+    uint64_t syscall_restart_nr;     /* x86_64: original regs->rax */
+    uint64_t syscall_restart_arg0;   /* aarch64: original regs->x0 */
 } task_t;
+
+#define OS01_SIGQUEUE_MAX 32
+typedef struct sigqueue_entry sigqueue_entry_t;
 
 union task_union
 {
@@ -356,6 +379,7 @@ extern uint64_t sched_bsp_early_cpumask_word;
     .nofile_soft = OS01_NOFILE_CAPACITY, \
     .nofile_hard = OS01_NOFILE_CAPACITY, \
     .nofile_lock = SPINLOCK_INIT, \
+    .sigq_lock = SPINLOCK_INIT, \
     .it_real = { .list = { &(task).it_real.list, &(task).it_real.list }, \
                  .type = TIMER_TYPE_ITIMER_REAL }, \
 }
