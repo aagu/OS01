@@ -4875,6 +4875,51 @@
       "requires": []
     },
     {
+      "id": "systest.rt_sigaction_queue_flags",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "proc.systest.core"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.rt_sigaction_restart",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "proc.systest.core"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.rt_sigaction_siginfo",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "proc.systest.core"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.select_basic",
       "layer": "systest",
       "subsystem": "time_poll",
@@ -6445,7 +6490,8 @@
         "test_el0t_missing_restorer_leaves_vm_before_exit",
         "test_el0t_handler_delivery_builds_sigframe_and_updates_regs",
         "test_el0t_kmalloc_failure_keeps_pending_and_regs",
-        "test_el0t_copy_to_user_failure_rolls_back_and_frees"
+        "test_el0t_copy_to_user_failure_rolls_back_and_frees",
+        "test_el0t_sa_siginfo_and_sa_restart"
       ],
       "source": "hosttests/cases/test_aarch64_signal_delivery.c",
       "subject": "aarch64-signal-delivery",
@@ -6766,7 +6812,9 @@
         "test_sigframe_fpu_roundtrip",
         "test_sigreturn_forged_cs_returns_einval_before_fp_copy",
         "test_sigreturn_fp_copy_fault_leaves_state_untouched",
-        "test_sigreturn_sanitizes_forged_mxcsr_reserved_bits"
+        "test_sigreturn_sanitizes_forged_mxcsr_reserved_bits",
+        "test_sa_siginfo_delivery_and_sigreturn",
+        "test_sa_restart_rewinds_rip_and_rax"
       ],
       "source": "hosttests/cases/test_arch_signal_delivery.c",
       "subject": "arch-signal-delivery",
@@ -6975,7 +7023,9 @@
         "swr_suite_sig_zero_probe",
         "swr_suite_pending_fatal_rules",
         "swr_suite_dequeue_priority_and_states",
-        "swr_suite_clear_ignored"
+        "swr_suite_clear_ignored",
+        "swr_suite_rt_sigqueue_fifo_and_priority",
+        "swr_suite_sa_nodefer_resethand_and_restartable"
       ],
       "source": "hosttests/cases/test_blocker_signal_suite.c",
       "subject": "blocker-signal-suite",
