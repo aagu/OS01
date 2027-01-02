@@ -60,7 +60,9 @@ static struct aarch64_pt_root_slot early_published_slots[AARCH64_PT_EARLY_ROOTS]
 static struct aarch64_pt_root_slot *published_slots = early_published_slots;
 static uint32_t published_roots_cap = AARCH64_PT_EARLY_ROOTS;
 static spinlock_T published_roots_lock = SPINLOCK_INIT;
-/* Count of pool-backed roots with (page_meta & A64_ROOT_REF_MASK) > 0. */
+/* Count of pool-backed roots with (page_meta & A64_ROOT_REF_MASK) > 0.
+ * Updated lock-free after each 0<->1 transition on page_meta, so it is
+ * eventually consistent under concurrency and exact at quiescent points. */
 static uint32_t published_pool_root_count = 0;
 
 int aarch64_pt_registry_init(uint32_t ncpus)
@@ -122,7 +124,7 @@ bool aarch64_pt_root_publish(uint64_t root_pa)
             uint32_t next = (cur & A64_ROOT_OWNED) | 1u;
             if (__atomic_compare_exchange_n(meta, &cur, next, false,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_ACQ_REL);
                 return true;
             }
         }
@@ -165,7 +167,7 @@ void aarch64_pt_root_unpublish_local(uint64_t root_pa)
             uint32_t next = cur & A64_ROOT_OWNED;
             if (__atomic_compare_exchange_n(meta, &cur, next, false,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_ACQ_REL);
                 return;
             }
         }
@@ -201,7 +203,7 @@ bool aarch64_pt_root_acquire(uint64_t root_pa)
             if (__atomic_compare_exchange_n(meta, &cur, next, false,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
                 if (refs == 0u)
-                    __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                    __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_ACQ_REL);
                 return true;
             }
         }
@@ -250,7 +252,7 @@ void aarch64_pt_root_release(uint64_t root_pa)
             if (__atomic_compare_exchange_n(meta, &cur, next, false,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
                 if (refs == 1u)
-                    __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                    __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_ACQ_REL);
                 return;
             }
         }

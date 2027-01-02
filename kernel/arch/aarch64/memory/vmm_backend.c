@@ -933,7 +933,7 @@ int arch_vmm_fork_slot_unmap_child(const struct arch_vmm_fork_slot *slot,
     if (!slot || !slot->child_slot)
         return -EINVAL;
     uint64_t desc = *slot->child_slot;
-    if (desc == 0 || (desc & UINT64_C(0x0000FFFFFFFFF000)) != pa)
+    if (desc == 0 || (desc & AARCH64_TTBR_BASE_MASK) != pa)
         return -EINVAL;
     *slot->child_slot = 0;
     return 0;

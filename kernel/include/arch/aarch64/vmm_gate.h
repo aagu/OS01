@@ -87,7 +87,10 @@ bool aarch64_pt_root_is_published(const uint64_t *root);
 #define A64_ROOT_REF_MASK 0x7FFFFFFFu
 
 /* The number of roots currently published in the registry (pool-backed
- * O(1) roots plus early/non-pool fallback roots). */
+ * O(1) roots plus early/non-pool fallback roots).
+ * Under concurrent pool-backed publish/release transitions the pool
+ * counter is lock-free and eventually consistent (exact at quiescent
+ * points such as selftest/acceptance checks). */
 unsigned aarch64_pt_published_root_count(void);
 
 /* O(1) user-mm root ownership and TOCTOU-free teardown helpers backed by
