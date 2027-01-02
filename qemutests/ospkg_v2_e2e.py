@@ -265,8 +265,12 @@ class Guest:
         def pred(w: str) -> bool:
             if FATAL_RE.search(w):
                 return True
-            return (
+            has_shell = (
                 "built-in shell (ash)" in w
+                or "entering supervision loop" in w
+            )
+            return (
+                has_shell
                 and "# " in w
                 and "OSPKG-V2-SENTINEL" in w
             )
