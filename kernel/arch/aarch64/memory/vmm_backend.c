@@ -231,12 +231,14 @@ static inline int vmm_irqs_disabled(void)
 
 static inline void vmm_debug_assert_irqs_enabled(const char *where)
 {
+#ifndef NDEBUG
     if (ipi_ready_count_get() > 0 && vmm_irqs_disabled()) {
         /* DEBUG build: spin forever with a kputs note.  Production
          * release builds (NDEBUG) skip this entirely. */
         __asm__ __volatile__("" ::: "memory");
         for (;;) { __asm__ __volatile__("wfi"); }
     }
+#endif
     (void)where;
 }
 #else
