@@ -2241,6 +2241,29 @@ const char *vfs_split_parent(const char *path, const char *cwd,
     }
 }
 
+// ── Trailing-slash helpers ────────────────────────────────────
+// POSIX treats trailing slashes as directory-qualified path syntax.
+// Copy path into out with trailing slashes removed (preserving a lone
+// "/"), since vfs_split_parent() expects a canonical basename.
+// Returns 0, -EINVAL for an empty path, or -ENAMETOOLONG if it cannot fit.
+static int vfs_strip_trailing_slashes(const char *path, char *out, size_t out_sz)
+{
+    if (!path || path[0] == '\0') return -EINVAL;
+    size_t len = strlen(path);
+    if (len >= out_sz) return -ENAMETOOLONG;
+    memcpy(out, path, len + 1);
+    while (len > 1 && out[len - 1] == '/')
+        out[--len] = '\0';
+    return 0;
+}
+
+static bool vfs_path_has_trailing_slash(const char *path)
+{
+    if (!path || path[0] == '\0') return false;
+    size_t len = strlen(path);
+    return path[len - 1] == '/';
+}
+
 // ── Create a regular file ─────────────────────────────────────
 int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
                          vfs_node_t **out_node)
@@ -2395,6 +2418,19 @@ int vfs_unlink(const char *path, const char *cwd)
 {
     if (!path) return -EINVAL;
 
+    /* Unlink never accepts a trailing slash: report what Linux does
+     * (ENOTDIR for a non-directory, EISDIR for a directory, ENOENT if
+     * the target does not exist) instead of leaking EINVAL. */
+    if (vfs_path_has_trailing_slash(path)) {
+        /* Path lookup already ignores trailing slashes; use it to
+         * classify the target without a separate normalization buffer. */
+        vfs_node_t *target = vfs_lookup_from(path, cwd);
+        if (!target) return -ENOENT;
+        bool is_dir = (target->type == VFS_DIR);
+        vfs_node_put(target);
+        return is_dir ? -EISDIR : -ENOTDIR;
+    }
+
     char parent_path[VFS_NAME_MAX];
     const char *name = vfs_split_parent(path, cwd, parent_path);
     if (!name || *name == '\0') return -EINVAL;
@@ -2443,37 +2479,58 @@ int vfs_mkdir(const char *path, const char *cwd)
 {
     if (!path) return -EINVAL;
 
+    /* Heap-allocate the normalized path: a stack copy plus parent_path
+     * would exceed the 512-byte kernel stack-frame audit budget. */
+    char *norm_path = kmalloc(VFS_NAME_MAX);
+    if (!norm_path) return -ENOMEM;
+    int nrc = vfs_strip_trailing_slashes(path, norm_path, VFS_NAME_MAX);
+    if (nrc < 0) { kfree(norm_path); return nrc; }
+    if (strcmp(norm_path, "/") == 0) {
+        kfree(norm_path);
+        return -EEXIST;
+    }
+
     char parent_path[VFS_NAME_MAX];
-    const char *name = vfs_split_parent(path, cwd, parent_path);
-    if (!name || *name == '\0') return -EINVAL;
+    const char *name = vfs_split_parent(norm_path, cwd, parent_path);
+    if (!name || *name == '\0') { kfree(norm_path); return -EINVAL; }
 
     vfs_ns_lock();
     vfs_node_t *parent = vfs_lookup_from(parent_path, cwd);
-    if (!parent) { vfs_ns_unlock(); return -ENOENT; }
-    if (parent->type != VFS_DIR) { vfs_node_put(parent); vfs_ns_unlock(); return -ENOTDIR; }
+    if (!parent) { vfs_ns_unlock(); kfree(norm_path); return -ENOENT; }
+    if (parent->type != VFS_DIR) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        kfree(norm_path);
+        return -ENOTDIR;
+    }
     if (vfs_node_is_stale(parent)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EIO;
     }
     if (vfs_mount_is_rdonly(parent->mount)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EROFS;
     }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -ENOENT;
     }
     if (!parent->i_ops || !vfs_is_valid_kptr(parent->i_ops) || !parent->i_ops->mkdir) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EROFS;
     }
     if (!vfs_is_valid_kptr(parent->i_ops->mkdir)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -1;
     }
 
@@ -2482,11 +2539,13 @@ int vfs_mkdir(const char *path, const char *cwd)
     if (ret != 0) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return ret;
     }
     if (!newdir) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EIO;
     }
 
@@ -2494,6 +2553,7 @@ int vfs_mkdir(const char *path, const char *cwd)
     vfs_node_put(newdir);
     vfs_node_put(parent);
     vfs_ns_unlock();
+    kfree(norm_path);
     return 0;
 }
 
@@ -2502,42 +2562,63 @@ int vfs_rmdir(const char *path, const char *cwd)
 {
     if (!path) return -EINVAL;
 
+    /* Heap-allocate the normalized path (see vfs_mkdir stack budget). */
+    char *norm_path = kmalloc(VFS_NAME_MAX);
+    if (!norm_path) return -ENOMEM;
+    int nrc = vfs_strip_trailing_slashes(path, norm_path, VFS_NAME_MAX);
+    if (nrc < 0) { kfree(norm_path); return nrc; }
+    if (strcmp(norm_path, "/") == 0) {
+        kfree(norm_path);
+        return -EBUSY;
+    }
+
     char parent_path[VFS_NAME_MAX];
-    const char *name = vfs_split_parent(path, cwd, parent_path);
-    if (!name || *name == '\0') return -EINVAL;
+    const char *name = vfs_split_parent(norm_path, cwd, parent_path);
+    if (!name || *name == '\0') { kfree(norm_path); return -EINVAL; }
 
     vfs_ns_lock();
     vfs_node_t *parent = vfs_lookup_from(parent_path, cwd);
-    if (!parent) { vfs_ns_unlock(); return -ENOENT; }
-    if (parent->type != VFS_DIR) { vfs_node_put(parent); vfs_ns_unlock(); return -ENOTDIR; }
+    if (!parent) { vfs_ns_unlock(); kfree(norm_path); return -ENOENT; }
+    if (parent->type != VFS_DIR) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        kfree(norm_path);
+        return -ENOTDIR;
+    }
     if (vfs_node_is_stale(parent)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EIO;
     }
     if (vfs_mount_is_rdonly(parent->mount)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EROFS;
     }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -ENOENT;
     }
     if (vfs_is_mount_or_ancestor(parent, name)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EBUSY;
     }
     if (!parent->i_ops || !vfs_is_valid_kptr(parent->i_ops) || !parent->i_ops->rmdir) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -EROFS;
     }
     if (!vfs_is_valid_kptr(parent->i_ops->rmdir)) {
         vfs_node_put(parent);
         vfs_ns_unlock();
+        kfree(norm_path);
         return -1;
     }
 
@@ -2547,6 +2628,7 @@ int vfs_rmdir(const char *path, const char *cwd)
     dcache_mutation_end_invalidate(parent, name);
     vfs_node_put(parent);
     vfs_ns_unlock();
+    kfree(norm_path);
     return ret;
 }
 
@@ -2555,24 +2637,44 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
 {
     if (!oldpath || !newpath) return -EINVAL;
 
-    char *parents = kmalloc(2 * VFS_NAME_MAX);
-    if (!parents) return -ENOMEM;
-    char *old_parent = parents;
-    char *new_parent = parents + VFS_NAME_MAX;
+    /* Keep normalized paths and parent buffers off the stack: four
+     * VFS_NAME_MAX buffers would exceed the kernel stack-frame budget. */
+    char *work = kmalloc(4 * VFS_NAME_MAX);
+    if (!work) return -ENOMEM;
+    char *old_norm = work;
+    char *new_norm = work + VFS_NAME_MAX;
+    char *old_parent = work + 2 * VFS_NAME_MAX;
+    char *new_parent = work + 3 * VFS_NAME_MAX;
 
-    const char *oldname = vfs_split_parent(oldpath, cwd, old_parent);
-    const char *newname = vfs_split_parent(newpath, cwd, new_parent);
+    int orc = vfs_strip_trailing_slashes(oldpath, old_norm, VFS_NAME_MAX);
+    if (orc < 0) { kfree(work); return orc; }
+    int nrc = vfs_strip_trailing_slashes(newpath, new_norm, VFS_NAME_MAX);
+    if (nrc < 0) { kfree(work); return nrc; }
+
+    /* A trailing slash on either side requires the source to be a
+     * directory; otherwise the rename is not a directory rename. */
+    if (vfs_path_has_trailing_slash(oldpath) ||
+        vfs_path_has_trailing_slash(newpath)) {
+        vfs_node_t *src = vfs_lookup_from(old_norm, cwd);
+        if (!src) { kfree(work); return -ENOENT; }
+        bool src_is_dir = (src->type == VFS_DIR);
+        vfs_node_put(src);
+        if (!src_is_dir) { kfree(work); return -ENOTDIR; }
+    }
+
+    const char *oldname = vfs_split_parent(old_norm, cwd, old_parent);
+    const char *newname = vfs_split_parent(new_norm, cwd, new_parent);
     if (!oldname || *oldname == '\0' || !newname || *newname == '\0') {
-        kfree(parents);
+        kfree(work);
         return -EINVAL;
     }
 
     vfs_ns_lock();
     vfs_node_t *olddir = vfs_lookup_from(old_parent, cwd);
-    if (!olddir) { kfree(parents); vfs_ns_unlock(); return -ENOENT; }
+    if (!olddir) { kfree(work); vfs_ns_unlock(); return -ENOENT; }
     if (olddir->type != VFS_DIR) {
         vfs_node_put(olddir);
-        kfree(parents);
+        kfree(work);
         vfs_ns_unlock();
         return -ENOTDIR;
     }
@@ -2580,30 +2682,32 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
     vfs_node_t *newdir = vfs_lookup_from(new_parent, cwd);
     if (!newdir) {
         vfs_node_put(olddir);
-        kfree(parents);
+        kfree(work);
         vfs_ns_unlock();
         return -ENOENT;
     }
     if (newdir->type != VFS_DIR) {
         vfs_node_put(olddir);
         vfs_node_put(newdir);
-        kfree(parents);
+        kfree(work);
         vfs_ns_unlock();
         return -ENOTDIR;
     }
 
-    kfree(parents);
+    /* work (which holds oldname/newname) stays alive until after rename. */
 
     if (vfs_node_is_stale(olddir) || vfs_node_is_stale(newdir)) {
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -EIO;
     }
     if (vfs_mount_is_rdonly(olddir->mount) || vfs_mount_is_rdonly(newdir->mount)) {
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -EROFS;
     }
 
@@ -2612,6 +2716,7 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -ENOENT;
     }
 
@@ -2620,6 +2725,7 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -EBUSY;
     }
 
@@ -2627,6 +2733,7 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -EXDEV;
     }
 
@@ -2634,12 +2741,14 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -EROFS;
     }
     if (!vfs_is_valid_kptr(olddir->i_ops->rename)) {
         vfs_node_put(olddir);
         vfs_node_put(newdir);
         vfs_ns_unlock();
+        kfree(work);
         return -1;
     }
 
@@ -2652,6 +2761,7 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
     vfs_node_put(olddir);
     vfs_node_put(newdir);
     vfs_ns_unlock();
+    kfree(work);
     return ret;
 }
 

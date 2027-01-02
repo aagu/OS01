@@ -610,6 +610,7 @@ static int tmpfs_vfs_rmdir(struct vfs_node *dir, const char *name)
     int idx = tmpfs_find_child(d, name);
     if (idx < 0) { tmpfs_unlock_ctx(ctx); return -1; }
     tmpfs_node_t *child = d->children[idx];
+    if (child->type != VFS_DIR) { tmpfs_unlock_ctx(ctx); return -ENOTDIR; }
     if (child->child_count > 0) { tmpfs_unlock_ctx(ctx); return -1; }  // not empty
 
     d->children[idx] = d->children[d->child_count - 1];
