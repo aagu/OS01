@@ -1,6 +1,7 @@
 #include <acpi/acpi_core.h>
 #include <acpi/acpi_thermal.h>
 #include <acpi/acpi_fan.h>
+#include <acpi/acpi_cppc.h>
 #include <log/log.h>
 #include <errno.h>
 
@@ -128,6 +129,7 @@ int acpi_aml_init_full(void)
     (void)acpi_crs_probe_summary();
     (void)acpi_thermal_probe();
     (void)acpi_fan_probe();
+    (void)acpi_cppc_probe();
 #ifndef UACPI_REDUCED_HARDWARE
     (void)acpi_events_init();
 #endif

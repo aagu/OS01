@@ -18,7 +18,8 @@
 #ifdef X86_BOOT_IRQ_TIME_TEST
 #include <selftest/boot_irq_time_fixture.h>
 #endif
-#include <sched/accounting.h>  // sched_account_tick()
+#include <sched/accounting.h>
+#include <arch/cpufreq.h>  // sched_account_tick()
 #include <stdbool.h>
 
 // Assembly stub created below
@@ -214,6 +215,7 @@ void lapic_timer_handler(pt_regs_t *regs,
         // tick_handler(), so the BSP LAPIC path must not call
         // sched_account_tick() again (double accounting).
         sched_account_tick(in_user);
+        arch_cpufreq_tick(cpu_id());
     }
     lapic_eoi();
 #ifdef OS01_SELFTEST
