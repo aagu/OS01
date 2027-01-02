@@ -9,6 +9,7 @@
 #include <sync/wait.h>          // wait_queue_wake_all
 #include <sched/task.h>          // current
 #include <sched/accounting.h>    // sched_account_tick()
+#include <arch/cpufreq.h>        // arch_cpufreq_tick()
 #include <kernel.h>               // container_of
 
 // Per-tick poll-timeout scan. Strong definition lives in kernel/fs/poll.c
@@ -27,6 +28,7 @@ void tick_handler(bool in_user)
     // function and must not call sched_account_tick() a second time.
     // (APs account separately in lapic_timer_handler()'s AP branch.)
     sched_account_tick(in_user);
+    arch_cpufreq_tick(cpu_id());
 
     poll_timeout_tick();
 
