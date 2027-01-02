@@ -141,6 +141,13 @@ void ospkg_progress_download_begin(const char *fmt, uint64_t total, ...)
     g_dl_total = total;
     g_dl_last_bucket = UINT64_MAX;
     g_dl_active = true;
+    char line[PROGRESS_LINE_MAX];
+    if (total > 0) {
+        format_bar_line(line, sizeof(line), g_dl_label, 0);
+    } else {
+        snprintf(line, sizeof(line), "ospkg: %.68s...", g_dl_label);
+    }
+    draw_line(line);
 }
 
 void ospkg_progress_download_update(uint64_t received)
@@ -173,6 +180,7 @@ void ospkg_progress_download_update(uint64_t received)
 void ospkg_progress_work(const char *label, size_t done, size_t total)
 {
     if (!g_enabled || total == 0) return;
+    g_dl_active = false;
     if (done > total) done = total;
     int pct = (int)((done * 100ULL) / total);
     char line[PROGRESS_LINE_MAX];

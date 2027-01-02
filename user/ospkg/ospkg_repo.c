@@ -381,18 +381,21 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     }
     ospkg_progress_download_begin("fetching channel pointer", 0);
     rc = fetch_file_mem(urlbuf, tmp_cur, OSPKG_SIGNED_CURRENT_MAX_BYTES, &cur_buf, &cur_len);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch signed channel pointer\n");
         goto cleanup;
     }
+    ospkg_progress_stage("verifying channel pointer");
     if (ospkg_parse_verify_current(ctx, channel, cur_buf, cur_len, &cur) != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: signed channel pointer failed verification\n");
         rc = OSPKG_ERR_VERIFY;
         goto cleanup;
     }
     if (have_old) {
         if (cur.sequence < old_st.sequence) {
+            ospkg_progress_clear();
             fprintf(stderr, "ospkg: refusing channel sequence rollback (%d < %d)\n",
                     cur.sequence, old_st.sequence);
             rc = OSPKG_ERR_VERIFY;
@@ -401,6 +404,7 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
         if (cur.sequence == old_st.sequence &&
             (strcmp(cur.snapshot, old_st.snapshot) != 0 ||
              strcmp(cur.release_sha256, old_st.release_sha256) != 0)) {
+            ospkg_progress_clear();
             fprintf(stderr, "ospkg: refusing channel sequence %d with different payload\n",
                     cur.sequence);
             rc = OSPKG_ERR_VERIFY;
@@ -416,14 +420,16 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     }
     ospkg_progress_download_begin("fetching release metadata", 0);
     rc = fetch_file_mem(urlbuf, tmp_rel, OSPKG_SIGNED_RELEASE_MAX_BYTES, &rel_buf, &rel_len);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch release.json\n");
         goto cleanup;
     }
+    ospkg_progress_stage("verifying release metadata");
     char actual_sha[OSPKG_MAX_SHA256];
     if (ospkg_sha256_buf(rel_buf, rel_len, actual_sha) != 0 ||
         strcmp(actual_sha, cur.release_sha256) != 0) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: release.json digest mismatch\n");
         rc = OSPKG_ERR_VERIFY;
         goto cleanup;
@@ -437,12 +443,14 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     }
     ospkg_progress_download_begin("fetching release signature", 0);
     rc = fetch_file_mem(urlbuf, tmp_sig, OSPKG_SIGNED_SIG_MAX_BYTES, &sig_buf, &sig_len);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch release.sig\n");
         goto cleanup;
     }
+    ospkg_progress_stage("verifying release signature");
     if (ospkg_verify_release(ctx, &cur, rel_buf, rel_len, sig_buf, sig_len, &target) != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: release signature or metadata verification failed\n");
         rc = OSPKG_ERR_VERIFY;
         goto cleanup;
@@ -456,19 +464,22 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     }
     ospkg_progress_download_begin("fetching signed index", 0);
     rc = fetch_file_mem(urlbuf, tmp_idx, OSPKG_INDEX_MAX_BYTES, &idx_buf, &idx_len);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch INDEX.v2\n");
         goto cleanup;
     }
+    ospkg_progress_stage("verifying signed index");
     if (ospkg_sha256_buf(idx_buf, idx_len, actual_sha) != 0 ||
         strcmp(actual_sha, target.index_sha256) != 0) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: INDEX.v2 digest mismatch\n");
         rc = OSPKG_ERR_VERIFY;
         goto cleanup;
     }
     ospkg_index_t idx;
     if (ospkg_parse_index_v2_signed_buf(idx_buf, idx_len, ctx, cur.snapshot, &idx) != 0) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: signed INDEX.v2 failed validation\n");
         rc = OSPKG_ERR_VERIFY;
         goto cleanup;
@@ -702,13 +713,15 @@ int ospkg_fetch_dev_index(const ospkg_ctx_t *ctx, ospkg_index_t *out)
     size_t len = 0;
     ospkg_progress_stage("fetching dev-repo index");
     int rc = ospkg_fetch_url_mem(url, OSPKG_INDEX_MAX_BYTES, &buf, &len);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch dev-repo index %s\n", url);
         return rc;
     }
+    ospkg_progress_stage("verifying dev-repo index");
     if (ospkg_parse_index_v2_buf(buf, len, ctx->arch, chan_plat,
                                  ctx->abi, ctx->target, out) != 0) {
+        ospkg_progress_clear();
         free(buf);
         fprintf(stderr, "ospkg: dev-repo INDEX.v2 failed validation\n");
         return OSPKG_ERR_VERIFY;

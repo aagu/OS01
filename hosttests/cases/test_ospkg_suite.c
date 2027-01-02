@@ -3033,6 +3033,18 @@ static void test_ospkg_bootstrap_and_sync_system(void)
 
 /* ---- Progress output and -q/--quiet ---- */
 
+static int count_erase_sequences(const char *s)
+{
+    int n = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p != '\r') continue;
+        const char *q = p + 1;
+        while (*q == ' ') q++;
+        if (q > p + 1 && *q == '\r') n++;
+    }
+    return n;
+}
+
 static int count_substr(const char *haystack, const char *needle)
 {
     int n = 0;
@@ -3107,6 +3119,17 @@ static void test_ospkg_progress(void)
     assert(count_substr(out, " 50%") == 1);
     free(out);
 
+    /* 1b. download_begin shows its stage immediately, before any byte update. */
+    ospkg_progress_test_force(true);
+    saved = capture_stderr_begin(&tmp);
+    ospkg_progress_init(false);
+    ospkg_progress_download_begin("waiting demo", 100);
+    ospkg_progress_clear();
+    out = capture_stderr_end(saved, tmp, &len);
+    assert(len > 0);
+    assert(strstr(out, "waiting demo") != NULL);
+    free(out);
+
     /* 2. -q/--quiet disables progress even when enabled by the TTY override. */
     ospkg_progress_test_force(true);
     saved = capture_stderr_begin(&tmp);
@@ -3165,6 +3188,9 @@ static void test_ospkg_progress_cli(void)
     assert(len > 0);
     assert(strstr(out, "\r") != NULL);
     assert(strstr(out, "app") != NULL);
+    /* Only the per-package result boundaries (app pulls libfoo) may erase
+     * the line; intermediate phase changes must overwrite it in place. */
+    assert(count_erase_sequences(out) <= 2);
     free(out);
 
     /* remove also reports progress through the same display. */

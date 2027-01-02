@@ -113,21 +113,24 @@ static int cmd_update(const ospkg_ctx_t *ctx)
 
     ospkg_progress_download_begin("fetching INDEX.txt", 0);
     int rc = ospkg_fetch_url(url, tmp_idx, OSPKG_INDEX_MAX_BYTES);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: failed to fetch %s\n", url);
         return rc;
     }
 
+    ospkg_progress_stage("verifying INDEX.txt");
     char *buf = NULL;
     size_t len = 0;
     if (ospkg_read_file_all(tmp_idx, OSPKG_INDEX_MAX_BYTES, &buf, &len) != 0) {
+        ospkg_progress_clear();
         remove(tmp_idx);
         return OSPKG_ERR_IO;
     }
 
     ospkg_index_t idx;
     if (ospkg_parse_index_buf(buf, len, ctx->arch, &idx) != 0) {
+        ospkg_progress_clear();
         free(buf);
         remove(tmp_idx);
         fprintf(stderr, "ospkg: remote INDEX.txt failed validation\n");
@@ -138,10 +141,12 @@ static int cmd_update(const ospkg_ctx_t *ctx)
     free(buf);
 
     if (rename(tmp_idx, final_idx) != 0) {
+        ospkg_progress_clear();
         remove(tmp_idx);
         return OSPKG_ERR_IO;
     }
     (void)ospkg_fsync_dir_of(final_idx);
+    ospkg_progress_clear();
     printf("ospkg: updated index (%zu packages for %s)\n", count, ctx->arch);
     return OSPKG_OK;
 }
@@ -179,6 +184,7 @@ static int cmd_list(const ospkg_ctx_t *ctx)
         have_idx = (ospkg_load_index(ctx, &idx) == 0);
     }
 
+    ospkg_progress_clear();
     if (have_idx) {
         for (size_t i = 0; i < idx.count; i++) {
             const ospkg_index_entry_t *e = &idx.entries[i];

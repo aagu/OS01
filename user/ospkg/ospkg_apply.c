@@ -502,7 +502,6 @@ static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
         ospkg_progress_clear();
         return OSPKG_ERR_RECOVER;
     }
-    ospkg_progress_clear();
     return OSPKG_OK;
 }
 
@@ -958,9 +957,7 @@ static int do_rollback_apply_inner(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 {
     ospkg_progress_stage("rolling back %s", txn->name);
-    int rc = do_rollback_apply_inner(ctx, txn);
-    ospkg_progress_clear();
-    return rc;
+    return do_rollback_apply_inner(ctx, txn);
 }
 
 static int do_finish_commit_inner(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
@@ -1002,9 +999,7 @@ static int do_finish_commit_inner(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 {
     ospkg_progress_stage("finalizing %s", txn->name);
-    int rc = do_finish_commit_inner(ctx, txn);
-    ospkg_progress_clear();
-    return rc;
+    return do_finish_commit_inner(ctx, txn);
 }
 
 int ospkg_recover(const ospkg_ctx_t *ctx)
@@ -1382,8 +1377,8 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
         ospkg_progress_download_begin("downloading %s", entry->size, entry->name);
         rc = ospkg_fetch_url(url, pkg_path, entry->size);
-        ospkg_progress_clear();
         if (rc != OSPKG_OK) {
+            ospkg_progress_clear();
             fprintf(stderr, "ospkg: download failed for %s (%s)\n", entry->name, url);
             (void)do_abort_cleanup(ctx, &txn);
             return rc;
@@ -1417,11 +1412,12 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     ospkg_progress_stage("staging %s", entry->name);
     rc = ospkg_verify_and_stage_pkg(ctx, pkg_path, entry, stage_dir,
                                     &info, &new_files, &unpacked_bytes);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         (void)do_abort_cleanup(ctx, &txn);
         return rc;
     }
+    ospkg_progress_stage("checking files for %s", entry->name);
     if (is_v2_pkg) {
         new_files.format = 2;
         snprintf(new_files.owner, sizeof(new_files.owner), "%s", entry->name);
@@ -1437,6 +1433,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         rc = ospkg_check_disk_conflicts(ctx, &new_files);
     }
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         ospkg_file_list_free(&new_files);
         (void)do_abort_cleanup(ctx, &txn);
         return rc;
@@ -1913,7 +1910,6 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
     }
 
-    ospkg_progress_clear();
     if (is_libc) {
         ospkg_sync_all();
     }
@@ -2316,6 +2312,7 @@ int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *d
     if (rc == OSPKG_OK &&
         (strcmp(name, "init") == 0 || strcmp(name, "libc") == 0 ||
          txn.type == OSPKG_TYPE_KERNEL || txn.type == OSPKG_TYPE_BOOT)) {
+        ospkg_progress_clear();
         printf("ospkg: reboot recommended to activate rolled-back package '%s'\n",
                name);
     }
@@ -3109,9 +3106,10 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
                         entry->filename) >= (int)sizeof(url)) {
         return OSPKG_ERR_IO;
     }
+    ospkg_progress_download_begin("downloading %s", entry->size, entry->name);
     int rc = ospkg_fetch_url(url, pkg_path, entry->size);
-    ospkg_progress_clear();
     if (rc != OSPKG_OK) {
+        ospkg_progress_clear();
         fprintf(stderr, "ospkg: download failed for %s (%s)\\n", entry->name, url);
         return rc;
     }
@@ -3151,24 +3149,32 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
     size_t verified = 0;
     for (size_t i = 0; i < plan_count; i++) {
         char *p = paths + i * OSPKG_MAX_PATH;
-        ospkg_progress_download_begin("downloading %s", plan[i]->size, plan[i]->name);
+        ospkg_progress_stage("preparing %s (%zu/%zu)", plan[i]->name,
+                             i + 1, plan_count);
         rc = ospkg_prepare_archive_path(ctx, repo_url, plan[i], ctx->dry_run,
                                         p, OSPKG_MAX_PATH);
-        ospkg_progress_clear();
-        if (rc != OSPKG_OK) break;
+        if (rc != OSPKG_OK) {
+            ospkg_progress_clear();
+            break;
+        }
         ospkg_progress_stage("verifying %s (%zu/%zu)", plan[i]->name,
                              i + 1, plan_count);
         rc = ospkg_verify_and_scan_pkg(ctx, p, plan[i], false, NULL,
                                        &infos[i], &fls[i], NULL);
-        ospkg_progress_clear();
-        if (rc != OSPKG_OK) break;
+        if (rc != OSPKG_OK) {
+            ospkg_progress_clear();
+            break;
+        }
         verified++;
     }
     if (rc == OSPKG_OK) {
+        ospkg_progress_stage("checking %zu package(s)", plan_count);
         rc = ospkg_preflight_plan(ctx, db, plan, plan_count, root_names,
                                   root_count, infos, fls);
+        if (rc != OSPKG_OK) ospkg_progress_clear();
     }
     if (rc == OSPKG_OK && ctx->dry_run) {
+        ospkg_progress_clear();
         for (size_t k = 0; k < plan_count; k++) {
             size_t idx = order[k];
             const ospkg_index_entry_t *e = plan[idx];
@@ -3232,6 +3238,9 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
                 snprintf(disp, sizeof(disp), "dependency");
             }
             char *p = paths + idx * OSPKG_MAX_PATH;
+            ospkg_progress_stage("%s %s (%zu/%zu)",
+                                 op == OSPKG_OP_UPGRADE ? "upgrading" : "installing",
+                                 e->name, k + 1, plan_count);
             rc = apply_package_internal(ctx, repo_url, e, db, op, disp, p);
             if (rc != OSPKG_OK) {
                 ospkg_progress_clear();
@@ -3244,6 +3253,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
                 e->type == OSPKG_TYPE_BOOT) {
                 batch_reboot_required = true;
             }
+            ospkg_progress_clear();
             printf("ospkg: %s %s (%s)\n",
                    op == OSPKG_OP_UPGRADE ? "upgraded" : "installed",
                    e->name, e->version_str);
