@@ -1,4 +1,5 @@
 #include <sync/semaphore.h>
+#include <arch/irq.h>
 #include <sync/lockdep.h>
 #include <time/clocksource.h>
 #include <time/clockevent.h>
