@@ -11,7 +11,7 @@
 ### Capture Commands
 ```sh
 dmesg | grep -i cpufreq
-stat /proc/cpufreq
+ls -l /proc/cpufreq
 cat /proc/cpufreq
 monitor --samples 3
 ```
@@ -27,9 +27,9 @@ kill $PID
 ```
 
 ### Expected Evidence & Pass Criteria
-- [ ] `stat /proc/cpufreq` reports `st_size >= bytes_read`.
+- [ ] `ls -l /proc/cpufreq` reports `st_size >= bytes_read` (`cat /proc/cpufreq` output size; `stat` is not built into the OS01 BusyBox image).
 - [ ] Header reports `Version: 1`, `Backend: x86_aperf`, `TscInvariant: 1`, `Arat: 1`, and `CpuCount` matches active logical CPUs.
-- [ ] Idle capture: online CPUs show `state=ok`, `reason=none`, `source=x86_aperf`, `cpc_space=none`, `base_khz > 0` (calibrated TSC base frequency), and live `cur_khz` without spurious `state=read_error` during C-state idle (`cur == prev` retains last good sample cleanly).
+- [ ] Idle capture: recently active online CPUs show `state=ok`, `reason=none`, `source=x86_aperf`, `cpc_space=none`, `base_khz > 0` (calibrated TSC base frequency), and live `cur_khz` without spurious `state=read_error` during C-state idle (`cur == prev` retains the last good sample cleanly; a core idle for > 3 s may demote to `state=stale` by design and returns to `ok` on its next active tick).
 - [ ] Load capture: `cur_khz` scales visibly upward (boost above `base_khz`) on busy cores.
 - [ ] `monitor --samples 3` (TUI) and `pulse` (GUI) display `Freq:` next to `Temp:` (single value or `min-max` range) and per-CPU `FREQ` column with no garbled/truncated units.
 - [ ] Zero lockdep warnings, zero `#GP` MSR faults, and zero kernel panics.
@@ -41,7 +41,7 @@ kill $PID
 ### Capture Commands
 ```sh
 dmesg | grep -iE "cpufreq|cppc|acpi"
-stat /proc/cpufreq
+ls -l /proc/cpufreq
 cat /proc/cpufreq
 monitor --samples 3
 ```
