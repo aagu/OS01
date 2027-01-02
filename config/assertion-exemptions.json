@@ -28,6 +28,13 @@
       "policy_ref": "docs/arch/cross-boundary-symbols.md §2.5 (boot must not reference kernel/)",
       "owner": "boot/arch",
       "notes": "Negative global boundary constraint: boot/ must never include kernel/ headers or compile kernel/ sources; shared boot-kernel ABI belongs in shared/."
+    },
+    {
+      "path": "tools/tests/test_pkg_mk_repo.py",
+      "reason_class": "structural-invariant",
+      "policy_ref": "docs/superpowers/specs/2027-01-02-ospkg-m4-m6-migration-reliability-design.md (OSPKG-14 static guard)",
+      "owner": "ospkg",
+      "notes": "Negative global constraint: escaped literal '\\\\n' inside printf/fprintf format strings must not reappear in user/ospkg/*.c. No single compile can prove absence across the subtree, so the guard keeps the whole-directory source scan; the file's other checks read build artefacts only."
     }
   ]
 }
