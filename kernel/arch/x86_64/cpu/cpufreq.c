@@ -139,8 +139,8 @@ int arch_cpufreq_init(void)
     uint64_t m0 = 0, a0 = 0;
     if (arch_rdmsr_safe(MSR_IA32_MPERF, &m0) != 0 ||
         arch_rdmsr_safe(MSR_IA32_APERF, &a0) != 0) {
-        publish_all_cpus(cap, CPUFREQ_UNSUPPORTED, CPUFREQ_REASON_REG_READ, base_khz);
-        log_warn("[cpufreq] x86_aperf: BSP MSR_IA32_MPERF/APERF probe faulted; unsupported\n");
+        publish_all_cpus(cap, CPUFREQ_READ_ERROR, CPUFREQ_REASON_REG_READ, base_khz);
+        log_warn("[cpufreq] x86_aperf: BSP MSR_IA32_MPERF/APERF probe faulted; read_error\n");
         return 0;
     }
 
