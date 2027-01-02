@@ -277,6 +277,8 @@ typedef struct {
     bool no_time_sync;
     char ntp_server[256];
     char repo_conf_override[OSPKG_MAX_PATH];
+    uint32_t fetch_timeout_sec;
+    uint32_t fetch_retries;
 } ospkg_ctx_t;
 
 typedef struct {
@@ -475,6 +477,14 @@ int  ospkg_txn_remove(const ospkg_ctx_t *ctx);
 void ospkg_txn_clean_orphan_tmp(const ospkg_ctx_t *ctx);
 
 /* ---- ospkg_fetch.c ---- */
+#define OSPKG_FETCH_DEFAULT_TIMEOUT_SEC     300u
+#define OSPKG_FETCH_DEFAULT_MEM_TIMEOUT_SEC 60u
+#define OSPKG_FETCH_DEFAULT_RETRIES         2u
+#define OSPKG_FETCH_MIN_TIMEOUT_SEC         5u
+#define OSPKG_FETCH_MAX_TIMEOUT_SEC         3600u
+#define OSPKG_FETCH_MAX_RETRIES             10u
+
+void ospkg_fetch_set_policy(uint32_t max_time_sec, uint32_t retries);
 int  ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes);
 int  ospkg_fetch_url_mem(const char *url, size_t max_bytes,
                          char **out_buf, size_t *out_len);
