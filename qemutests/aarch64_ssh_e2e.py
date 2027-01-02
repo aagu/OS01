@@ -359,7 +359,7 @@ def run(args: argparse.Namespace) -> int:
                         "ls -l /etc/dropbear/dropbear_ed25519_host_key; "
                         "test -s /etc/dropbear/dropbear_ed25519_host_key && echo HOSTKEY_OK"
                     ),
-                    "inittab": "cat /etc/inittab",
+                    "inittab": "cat /etc/inittab.d/30-dropbear.conf",
                 }
                 for step_name, remote_cmd in commands.items():
                     steps[step_name] = _ssh_command(args.port, key_path, remote_cmd)

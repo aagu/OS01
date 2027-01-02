@@ -43,8 +43,8 @@ static int make_pkg_meta_path(const ospkg_ctx_t *ctx, const char *name,
 static int pkg_meta_backup(const ospkg_ctx_t *ctx, const char *name,
                            const char *btmp_dir)
 {
-    static const char *const exts[2] = { "startup", "applets" };
-    for (int i = 0; i < 2; i++) {
+    static const char *const exts[1] = { "applets" };
+    for (int i = 0; i < 1; i++) {
         char src[OSPKG_MAX_PATH], dst[OSPKG_MAX_PATH];
         if (make_pkg_meta_path(ctx, name, exts[i], src, sizeof(src)) != 0) return -1;
         struct stat st;
@@ -117,43 +117,10 @@ static int pkg_meta_write(const ospkg_ctx_t *ctx, const char *name,
                           const ospkg_pkginfo_t *info,
                           const ospkg_file_list_t *new_files)
 {
-    char mdir[OSPKG_MAX_PATH], spath[OSPKG_MAX_PATH], apath[OSPKG_MAX_PATH];
+    char mdir[OSPKG_MAX_PATH], apath[OSPKG_MAX_PATH];
     if (ospkg_pkg_path(ctx, "meta", mdir, sizeof(mdir)) != 0 ||
-        make_pkg_meta_path(ctx, name, "startup", spath, sizeof(spath)) != 0 ||
         make_pkg_meta_path(ctx, name, "applets", apath, sizeof(apath)) != 0) {
         return -1;
-    }
-
-    /* startup */
-    if (info && info->startup_raw[0] && strcmp(info->startup_raw, "-") != 0) {
-        if (ospkg_mkdir_p(mdir, 0755) != 0) return -1;
-        size_t slen = strlen(info->startup_raw);
-        char *buf = (char *)malloc(slen + 2);
-        if (!buf) return -1;
-        size_t off = 0;
-        const char *p = info->startup_raw;
-        while (*p) {
-            while (*p == ' ' || *p == '\t' || *p == ',') p++;
-            if (!*p) break;
-            const char *end = strchr(p, ',');
-            size_t tok_len = end ? (size_t)(end - p) : strlen(p);
-            while (tok_len > 0 && (p[tok_len - 1] == ' ' || p[tok_len - 1] == '\t')) {
-                tok_len--;
-            }
-            if (tok_len > 0) {
-                memcpy(buf + off, p, tok_len);
-                off += tok_len;
-                buf[off++] = '\n';
-            }
-            if (!end) break;
-            p = end + 1;
-        }
-        int rc = (off > 0) ? ospkg_write_file_atomic(spath, buf, off, 0644) : 0;
-        if (off == 0) (void)unlink(spath);
-        free(buf);
-        if (rc != 0) return -1;
-    } else {
-        (void)unlink(spath);
     }
 
     /* applets */
@@ -960,7 +927,7 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
         ospkg_db_free(&db);
         return OSPKG_ERR_RECOVER;
     }
-    if (ospkg_sync_system_state(ctx, &db) != OSPKG_OK) {
+    if (ospkg_sync_system_links(ctx, &db) != OSPKG_OK) {
         ospkg_db_free(&db);
         return OSPKG_ERR_RECOVER;
     }
@@ -991,7 +958,7 @@ static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
                 fprintf(stderr, "ospkg: cannot load installed.db to finish commit\n");
                 return OSPKG_ERR_RECOVER;
             }
-            int lrc = ospkg_sync_system_state(ctx, &db);
+            int lrc = ospkg_sync_system_links(ctx, &db);
             ospkg_db_free(&db);
             if (lrc != OSPKG_OK) {
                 fprintf(stderr, "ospkg: failed to synchronize system state\n");
@@ -1925,7 +1892,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
     }
 
-    /* Update files/<name>.list, meta/<name>.{startup,applets}, and installed.db */
+    /* Update files/<name>.list, meta/<name>.applets, and installed.db */
     if (ospkg_files_list_save(prev_fl_path, &new_files) != 0) {
         goto commit_fail;
     }

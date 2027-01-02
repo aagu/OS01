@@ -28,7 +28,7 @@ ospkg verify
 
 [软件包锁](../../config/packages.lock)列出包及目标。[原生配方](../../config/packages/)定义文件、依赖与启动项，第三方配方由 [os01-packages](https://github.com/aagu/os01-packages) 提供。源码构建和缓存配置见[构建指南](../build/build.md#第三方软件包)。
 
-`IMAGE_SET` 选择一组根包。制镜器按依赖关系展开包集合，从包的 `startup` 声明生成 `/etc/inittab`。默认镜像位于 `build/<profile>/image/disk.img`，其他集合位于 `build/<profile>/image/sets/<set>/disk.img`。
+`IMAGE_SET` 选择一组根包。制镜器按依赖关系展开包集合，并校验各包随身携带的 `/etc/inittab.d/*.conf` drop-in 启动项；系统启动时由 `/bin/init` 按字典序加载 `/etc/inittab.d/`（若存在显式 `/etc/inittab` 则作为覆盖层最后加载）。默认镜像位于 `build/<profile>/image/disk.img`，其他集合位于 `build/<profile>/image/sets/<set>/disk.img`。
 
 ## 仓库与发布
 

@@ -427,7 +427,7 @@ int  ospkg_system_link_lookup(const ospkg_ctx_t *ctx, const char *abs_path,
                               char *out_target, size_t out_sz);
 int  ospkg_restore_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
                                 const char *skip_owner);
-int  ospkg_sync_system_state(const ospkg_ctx_t *ctx, const ospkg_db_t *db);
+int  ospkg_sync_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db);
 int  ospkg_owner_query(const ospkg_ctx_t *ctx, const char *abs_path);
 int  ospkg_files_query(const ospkg_ctx_t *ctx, const char *name);
 int  ospkg_verify_installed(const ospkg_ctx_t *ctx);

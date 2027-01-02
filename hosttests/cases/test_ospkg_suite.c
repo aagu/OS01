@@ -2974,15 +2974,10 @@ static void test_ospkg_bootstrap_and_sync_system(void)
         ospkg_db_free(&db);
     }
 
-    /* Verify /etc/inittab has dropbear (with ':' in command) and tty1 fallback */
+    /* Verify ospkg no longer synthesizes /etc/inittab (init reads /etc/inittab.d/) */
     char p_inittab[OSPKG_MAX_PATH];
     snprintf(p_inittab, sizeof(p_inittab), "%s/etc/inittab", root);
-    char *ibuf = NULL;
-    size_t ilen = 0;
-    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
-    assert(strstr(ibuf, "dropbear:respawn:/bin/dropbear -F -p 0.0.0.0:22\n") != NULL);
-    assert(strstr(ibuf, "tty1:respawn:/bin/busybox ash\n") != NULL);
-    free(ibuf);
+    assert(!file_exists(p_inittab));
 
     /* Verify busybox applet symlinks */
     char p_sh[OSPKG_MAX_PATH], p_ls[OSPKG_MAX_PATH], p_cat[OSPKG_MAX_PATH];
@@ -2998,32 +2993,26 @@ static void test_ospkg_bootstrap_and_sync_system(void)
     const char *ver_args[] = { "verify" };
     assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
 
-    /* 2. Native shadowing (/bin/ls) and console startup replacing tty1 fallback */
+    /* 2. Native shadowing (/bin/ls) does not synthesize /etc/inittab */
     const char *inst2[] = {
         "--platform", "x86_64-uefi", "--dev-repo", dev_url,
         "install", "coreutils", "console"
     };
     assert(run_v2_args(root, inst2, 7) == OSPKG_OK);
     assert(lstat(p_ls, &st) == 0 && S_ISREG(st.st_mode));
-    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
-    assert(strstr(ibuf, "tty1:respawn:/bin/console\n") != NULL);
-    assert(strstr(ibuf, "tty1:respawn:/bin/busybox ash\n") == NULL);
-    free(ibuf);
+    assert(!file_exists(p_inittab));
     assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
 
-    /* 3. Removing coreutils restores /bin/ls -> busybox; removing dropbear updates inittab */
+    /* 3. Removing coreutils restores /bin/ls -> busybox */
     const char *rm_cu[] = { "remove", "coreutils" };
     const char *rm_db[] = { "remove", "dropbear" };
     assert(run_v2_args(root, rm_cu, 2) == OSPKG_OK);
     assert(lstat(p_ls, &st) == 0 && S_ISLNK(st.st_mode));
     assert(run_v2_args(root, rm_db, 2) == OSPKG_OK);
-    assert(ospkg_read_file_all(p_inittab, 65536, &ibuf, &ilen) == 0);
-    assert(strstr(ibuf, "dropbear:") == NULL);
-    assert(strstr(ibuf, "tty1:respawn:/bin/console\n") != NULL);
-    free(ibuf);
+    assert(!file_exists(p_inittab));
     assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
 
-    /* 4. Legacy /var/lib/pkg/system.list dual-path fallback + ospkg sync-system */
+    /* 4. Legacy /var/lib/pkg/system.list dual-path fallback + retired sync-system rejected */
     char p_sys_new[OSPKG_MAX_PATH], p_sys_leg[OSPKG_MAX_PATH];
     snprintf(p_sys_new, sizeof(p_sys_new), "%s/var/lib/pkg/files/system.list", root);
     snprintf(p_sys_leg, sizeof(p_sys_leg), "%s/var/lib/pkg/system.list", root);
@@ -3032,9 +3021,8 @@ static void test_ospkg_bootstrap_and_sync_system(void)
     assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
 
     const char *sync_args[] = { "sync-system" };
-    assert(run_v2_args(root, sync_args, 1) == OSPKG_OK);
-    assert(file_exists(p_sys_new));
-    assert(run_v2_args(root, ver_args, 1) == OSPKG_OK);
+    assert(run_v2_args(root, sync_args, 1) != OSPKG_OK);
+    assert(!file_exists(p_inittab));
 
     setenv("OSPKG_ARCH", "x86_64", 1);
     unsetenv("OSPKG_ABI");
