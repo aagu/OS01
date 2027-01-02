@@ -616,6 +616,7 @@ class AutoBumpRevisionTests(unittest.TestCase):
             msg = str(ctx.exception)
             self.assertIn("must not declare 'revision'", msg)
             self.assertIn("non-publishable domain 'host'", msg)
+            self.assertIn("legacy 'startup' entry", msg)
             self.assertIn("duplicate startup id 'sshd'", msg)
 
     def test_preflight_online_detects_effective_rev_behind_remote(self) -> None:

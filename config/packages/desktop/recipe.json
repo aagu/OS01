@@ -1,6 +1,8 @@
 {
   "applets": [],
-  "config_files": [],
+  "config_files": [
+    "/etc/inittab.d/50-console.conf"
+  ],
   "conflicts": [],
   "depends": [
     "gui-libs>=0.2.0",
@@ -114,6 +116,11 @@
       "from": "source/config/applications/defaults.conf",
       "mode": "0644",
       "path": "/usr/share/applications/defaults.conf"
+    },
+    {
+      "from": "source/config/inittab.d/50-console.conf",
+      "mode": "0644",
+      "path": "/etc/inittab.d/50-console.conf"
     }
   ],
   "format": 1,
@@ -123,15 +130,9 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 7,
+  "revision": 8,
   "services": [],
-  "startup": [
-    {
-      "action": "respawn",
-      "command": "/bin/console",
-      "id": "tty1"
-    }
-  ],
+  "startup": [],
   "test_only": false,
   "type": "user",
   "version": "0.1.0"

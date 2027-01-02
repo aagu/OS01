@@ -167,8 +167,11 @@ def build_valid() -> None:
             description="fixture init",
             protected=True,
             license_="OS01",
-            files=[("/bin/init", ELF_X86, "0755")],
-            startup=["tty1:respawn:/bin/busybox ash"],
+            files=[
+                ("/bin/init", ELF_X86, "0755"),
+                ("/etc/inittab.d/10-tty1.conf", b"tty1:respawn:/bin/busybox ash\n", "0644"),
+            ],
+            config_files=["/etc/inittab.d/10-tty1.conf"],
         ),
         build_pkg(
             name="busybox",

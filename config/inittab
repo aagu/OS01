@@ -1,8 +1,7 @@
 # OS01 /etc/inittab
 # Format: id:action:process
 # Actions: sysinit, wait, once, respawn, askfirst
-# Service startup entries are declared in package recipes/external.json and
-# synthesized by tools/pkg/compose.py. The fallback tty1 line below is used
-# only by minimal non-composed selftest images.
+# Service startup entries are provided as drop-in files under /etc/inittab.d/.
+# The fallback tty1 line below is used only by minimal non-composed selftest images.
 
 tty1:respawn:/bin/console

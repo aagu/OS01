@@ -531,15 +531,17 @@ class ImageSetContractTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
+        self.assertEqual(fand.get("startup", []), [])
         self.assertTrue(
             any(
-                entry.get("action") == "once"
-                and entry.get("command") == "/bin/fand --wait-sec 5"
+                entry.get("path") == "/etc/inittab.d/20-fand.conf"
                 and "aarch64" in entry.get("arches", [])
-                for entry in fand.get("startup", [])
+                for entry in fand.get("files", [])
             ),
-            fand.get("startup"),
+            fand.get("files"),
         )
+        fand_dropin = (ROOT / "config" / "inittab.d" / "20-fand.conf").read_text(encoding="utf-8")
+        self.assertIn("fand:once:/bin/fand --wait-sec 5", fand_dropin)
 
     def test_default_image_set_is_base_without_optional_payloads(self) -> None:
         """The default selection must resolve to base and exclude optional
@@ -710,6 +712,71 @@ class ImageSetContractTests(unittest.TestCase):
             self.assertIn("/bin/alpha2", manifest2)
             self.assertNotIn("/bin/alpha\t", manifest2)
             self.assertNotEqual(manifest1, manifest2)
+
+    def test_inittab_d_dropin_validation_and_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo = td_p / "repo"
+            write_pkg(
+                repo, name="init",
+                files=[("/bin/init", ELF_X86, "0755")],
+                protected=True,
+            )
+            write_pkg(
+                repo, name="busybox",
+                files=[
+                    ("/bin/busybox", ELF_X86, "0755"),
+                    ("/etc/inittab.d/10-tty1.conf", b"tty1:respawn:/bin/busybox ash\n", "0644"),
+                ],
+                applets=["sh"],
+            )
+            write_pkg(
+                repo, name="desktop",
+                files=[
+                    ("/bin/console", ELF_X86, "0755"),
+                    ("/etc/inittab.d/50-console.conf", b"tty1:respawn:/bin/console\n", "0644"),
+                ],
+            )
+            self._write_set(td_p, "dropin-set", ["init", "busybox", "desktop"])
+            staging = td_p / "staging"
+            out_dir = td_p / "out"
+            compose_repo(
+                repo=repo,
+                image_set_dir=td_p / "sets",
+                image_set="dropin-set",
+                target=X86_TARGET,
+                staging_dir=staging,
+                out_dir=out_dir,
+                manifest_path=out_dir / "rootfs.manifest",
+            )
+            self.assertFalse((staging / "etc" / "inittab").exists())
+            manifest = (out_dir / "rootfs.manifest").read_text(encoding="utf-8")
+            self.assertNotIn("/etc/inittab\t", manifest)
+            self.assertIn("/etc/inittab.d/10-tty1.conf", manifest)
+            self.assertIn("/etc/inittab.d/50-console.conf", manifest)
+            startup_tsv = (out_dir / "meta" / "startup.tsv").read_text(encoding="utf-8")
+            self.assertIn("tty1\trespawn\t/bin/console\tdesktop", startup_tsv)
+            self.assertNotIn("/bin/busybox ash", startup_tsv)
+
+            # Drop-in referencing a missing executable must be rejected.
+            write_pkg(
+                repo, name="broken",
+                files=[
+                    ("/etc/inittab.d/90-broken.conf", b"bad:once:/bin/does-not-exist\n", "0644"),
+                ],
+            )
+            self._write_set(td_p, "broken-set", ["init", "busybox", "broken"])
+            with self.assertRaises(ComposeError) as ctx:
+                compose_repo(
+                    repo=repo,
+                    image_set_dir=td_p / "sets",
+                    image_set="broken-set",
+                    target=X86_TARGET,
+                    staging_dir=td_p / "staging-broken",
+                    out_dir=td_p / "out-broken",
+                    manifest_path=td_p / "out-broken" / "rootfs.manifest",
+                )
+            self.assertIn("/bin/does-not-exist", str(ctx.exception))
 
 
 class ImageBudgetCheckTests(unittest.TestCase):
