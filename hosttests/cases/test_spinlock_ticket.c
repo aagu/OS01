@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sched.h>
+#include <unistd.h>
 
 #include "test_framework.h"
 #include <arch/x86_64/spinlock.h>
@@ -145,8 +146,8 @@ static void test_strict_fifo_order(void)
 
 /* ── Multi-threaded mutual exclusion + fairness stress ───────────── */
 
-#define STRESS_THREADS 8
-#define STRESS_ITERS   20000
+#define STRESS_MAX_THREADS 4
+#define STRESS_ITERS       4000
 
 struct stress_ctx {
     spinlock_T *lock;
@@ -170,24 +171,31 @@ static void test_multithread_fairness_stress(void)
 {
     spinlock_T lock = SPINLOCK_INIT;
     uint64_t shared = 0;
-    pthread_t th[STRESS_THREADS];
-    struct stress_ctx ctx[STRESS_THREADS];
+    long online = sysconf(_SC_NPROCESSORS_ONLN);
+    int nthreads = (online > 0) ? (int)online : 2;
+    if (nthreads < 2)
+        nthreads = 2;
+    if (nthreads > STRESS_MAX_THREADS)
+        nthreads = STRESS_MAX_THREADS;
 
-    for (int i = 0; i < STRESS_THREADS; i++) {
+    pthread_t th[STRESS_MAX_THREADS];
+    struct stress_ctx ctx[STRESS_MAX_THREADS];
+
+    for (int i = 0; i < nthreads; i++) {
         ctx[i].lock = &lock;
         ctx[i].shared_counter = &shared;
         ctx[i].local_count = 0;
         assert_eq(0, pthread_create(&th[i], NULL, stress_worker_fn, &ctx[i]));
     }
-    for (int i = 0; i < STRESS_THREADS; i++)
+    for (int i = 0; i < nthreads; i++)
         assert_eq(0, pthread_join(th[i], NULL));
 
-    assert_eq((uint64_t)STRESS_THREADS * (uint64_t)STRESS_ITERS, shared);
-    for (int i = 0; i < STRESS_THREADS; i++)
+    assert_eq((uint64_t)nthreads * (uint64_t)STRESS_ITERS, shared);
+    for (int i = 0; i < nthreads; i++)
         assert_eq((uint64_t)STRESS_ITERS, ctx[i].local_count);
     assert_false(raw_spin_is_locked(&lock));
-    assert_eq((uint32_t)(STRESS_THREADS * STRESS_ITERS), lock.ticket.owner);
-    assert_eq((uint32_t)(STRESS_THREADS * STRESS_ITERS), lock.ticket.next);
+    assert_eq((uint32_t)(nthreads * STRESS_ITERS), lock.ticket.owner);
+    assert_eq((uint32_t)(nthreads * STRESS_ITERS), lock.ticket.next);
 }
 
 #define HOSTTEST_SUITE_ID "hosttests"

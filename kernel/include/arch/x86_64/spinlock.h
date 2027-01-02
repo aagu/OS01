@@ -59,6 +59,17 @@ static inline void __attribute__((always_inline)) raw_spin_lock(spinlock_T *lock
     while (!raw_spin_trylock(lock)) {
         det_sched_spin_yield(lock);
     }
+#elif defined(OS01_HOST_TEST)
+    extern int sched_yield(void);
+    uint32_t my_ticket = __atomic_fetch_add(&lock->ticket.next, 1u, __ATOMIC_ACQUIRE);
+    unsigned spins = 0;
+    while (__atomic_load_n(&lock->ticket.owner, __ATOMIC_ACQUIRE) != my_ticket) {
+        if ((++spins & 1023u) == 0u) {
+            (void)sched_yield();
+        } else {
+            __asm__ __volatile__("pause" ::: "memory");
+        }
+    }
 #else
     uint32_t my_ticket = __atomic_fetch_add(&lock->ticket.next, 1u, __ATOMIC_ACQUIRE);
     while (__atomic_load_n(&lock->ticket.owner, __ATOMIC_ACQUIRE) != my_ticket) {
