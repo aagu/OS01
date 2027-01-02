@@ -53,30 +53,6 @@ static inline uint32_t ioapic_read_reg(uint32_t ioapic_idx, uint8_t reg)
 }
 
 // ──────────────────────────────────────────────
-//  Diagnostics: dump IOAPIC redirection entries
-// ──────────────────────────────────────────────
-
-void ioapic_dump_entries(void)
-{
-    for (uint32_t i = 0; i < apic_info.ioapic_count; i++) {
-        ioapic_entry_t *ioapic = &apic_info.ioapics[i];
-        debug_irq("IOAPIC[%u]: base=%#010x gsi_base=%u max_redir=%u\n",
-                      i, ioapic->mmio_base, ioapic->gsi_base, ioapic->max_redir);
-        for (uint32_t n = 0; n <= ioapic->max_redir; n++) {
-            uint32_t low  = ioapic_read_reg(i, IOAPIC_REG_REDTBL(n));
-            if (OS01_DEBUG_irq) {
-                uint32_t high __attribute__((unused)) = ioapic_read_reg(i, IOAPIC_REG_REDTBL(n) + 1);
-                debug_irq("  [%2u] %#018lx", n, ((uint64_t)high << 32) | low);
-                if (!(low & IOAPIC_RED_MASK))
-                    debug_irq(" (enabled vec=%#x dest=%u)",
-                              low & 0xFF, (high >> 24) & 0xFF);
-                debug_irq("\n");
-            }
-        }
-    }
-}
-
-// ──────────────────────────────────────────────
 //  I/O APIC → hw_int_controller_t interface
 // ──────────────────────────────────────────────
 
