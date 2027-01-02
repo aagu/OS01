@@ -26,6 +26,8 @@ int64_t sys_native_wait4(syscall_ctx_t *ctx);
 int64_t sys_native_exec(syscall_ctx_t *ctx);
 int64_t sys_native_kill(syscall_ctx_t *ctx);
 int64_t sys_native_signal(syscall_ctx_t *ctx);
+int64_t sys_native_sigaction(syscall_ctx_t *ctx);
+int64_t sys_native_sigqueue(syscall_ctx_t *ctx);
 int64_t sys_native_sigprocmask(syscall_ctx_t *ctx);
 int64_t sys_native_sigreturn(syscall_ctx_t *ctx);
 #endif

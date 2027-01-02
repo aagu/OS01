@@ -36,6 +36,8 @@
 #include <arch/x86_64/fpu.h>
 #include <arch/x86_64/regs.h>
 #include <uapi/time.h>
+#include <uapi/syscall.h>
+#include <sched/signal.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,7 +60,7 @@ static void reset_fixture(void)
     memset(&g_task, 0, sizeof(g_task));
     memset(&g_regs, 0, sizeof(g_regs));
     g_task.pid = 42;                 /* not PID 1: PID 1 only clears */
-    g_task.signal = (int64_t)(1ULL << SIGTERM);
+    g_task.signal = (int64_t)(1ULL << (SIGTERM - 1));
     g_task.sighand[SIGTERM].sa_handler = (void (*)(int))SIG_DFL;
     g_task.blocked = 0;
     /* No IF bit: the CPL3 delivery path restores it with a privileged
@@ -147,7 +149,7 @@ static void test_cpl0_frame_keeps_the_signal_pending(void)
     g_regs.cs = CS_RING0;
     int rc = arch_do_signal_delivery(&g_regs);
     assert_eq(0, arch_signal_exit_calls);
-    assert_eq((int64_t)(1ULL << SIGTERM), (int64_t)g_task.signal);
+    assert_eq((int64_t)(1ULL << (SIGTERM - 1)), (int64_t)g_task.signal);
     assert_eq(0, rc);
 }
 
@@ -181,7 +183,7 @@ static void test_null_frame_keeps_a_fatal_signal_pending(void)
     reset_fixture();
     int rc = arch_do_signal_delivery(NULL);
     assert_eq(0, arch_signal_exit_calls);
-    assert_eq((int64_t)(1ULL << SIGTERM), (int64_t)g_task.signal);
+    assert_eq((int64_t)(1ULL << (SIGTERM - 1)), (int64_t)g_task.signal);
     assert_eq(0, rc);
 }
 
@@ -189,7 +191,7 @@ static void test_null_frame_clears_a_default_ignored_signal(void)
 {
     TEST_SUITE("arch_do_signal_delivery — a NULL frame clears a default-ignored signal");
     reset_fixture();
-    g_task.signal = (int64_t)(1ULL << SIGCHLD);
+    g_task.signal = (int64_t)(1ULL << (SIGCHLD - 1));
     g_task.sighand[SIGCHLD].sa_handler = (void (*)(int))SIG_DFL;
     int rc = arch_do_signal_delivery(NULL);
     assert_eq(0, arch_signal_exit_calls);
@@ -214,7 +216,7 @@ static void test_frame_segment_failure_keeps_signal_pending_and_regs_intact(void
     reset_fixture();
 
     static const uint64_t restorer = 0x7FFFF7A0BEEF1234ULL;
-    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.signal = (int64_t)(1ULL << (SIGUSR1 - 1));
     g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)0x400100ULL;
     g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)restorer;
     g_task.sighand[SIGUSR1].sa_mask = 0;
@@ -233,7 +235,7 @@ static void test_frame_segment_failure_keeps_signal_pending_and_regs_intact(void
 
     assert_eq(0, rc);
     assert_eq(0, arch_signal_exit_calls);
-    assert_eq((int64_t)(1ULL << SIGUSR1), (int64_t)g_task.signal);
+    assert_eq((int64_t)(1ULL << (SIGUSR1 - 1)), (int64_t)g_task.signal);
     assert_eq(0ULL, (uint64_t)g_task.blocked);
     assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
     assert_eq(1, arch_signal_range_calls);
@@ -250,7 +252,7 @@ static void test_delivery_kmalloc_failure_keeps_signal_pending(void)
     TEST_SUITE("arch_do_signal_delivery — kmalloc failure keeps signal pending and regs intact");
     reset_fixture();
 
-    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.signal = (int64_t)(1ULL << (SIGUSR1 - 1));
     g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)0x400100ULL;
     g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)0x400200ULL;
     populate_sample_user_regs(&g_regs);
@@ -262,7 +264,7 @@ static void test_delivery_kmalloc_failure_keeps_signal_pending(void)
     int rc = arch_do_signal_delivery(&g_regs);
 
     assert_eq(0, rc);
-    assert_eq((int64_t)(1ULL << SIGUSR1), (int64_t)g_task.signal);
+    assert_eq((int64_t)(1ULL << (SIGUSR1 - 1)), (int64_t)g_task.signal);
     assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
     assert_eq(0, arch_signal_copy_calls);
     assert_eq(1, arch_signal_kmalloc_calls);
@@ -276,7 +278,7 @@ static void test_sigframe_fpu_roundtrip(void)
 
     static const uint64_t restorer = 0x400900ULL;
     static const uint64_t handler  = 0x400800ULL;
-    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.signal = (int64_t)(1ULL << (SIGUSR1 - 1));
     g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)handler;
     g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)restorer;
     g_task.sighand[SIGUSR1].sa_mask = (1ULL << (SIGUSR2 - 1));
@@ -478,5 +480,92 @@ HOST_CASE(arch_signal_delivery, test_sigframe_fpu_roundtrip, reset_fixture, test
 HOST_CASE(arch_signal_delivery, test_sigreturn_forged_cs_returns_einval_before_fp_copy, reset_fixture, test_sigreturn_forged_cs_returns_einval_before_fp_copy, NULL);
 HOST_CASE(arch_signal_delivery, test_sigreturn_fp_copy_fault_leaves_state_untouched, reset_fixture, test_sigreturn_fp_copy_fault_leaves_state_untouched, NULL);
 HOST_CASE(arch_signal_delivery, test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, reset_fixture, test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, NULL);
+
+
+static void test_sa_siginfo_delivery_and_sigreturn(void)
+{
+    TEST_SUITE("arch_do_signal_delivery — SA_SIGINFO pushes 128B siginfo_t and sets rsi/rdx");
+    reset_fixture();
+    populate_sample_user_regs(&g_regs);
+    arch_signal_range_ok = true;
+
+    int rtsig = SIGRTMIN_KERNEL + 2;
+    g_task.sighand[rtsig].sa_handler = (void (*)(int))0x405000ULL;
+    g_task.sighand[rtsig].sa_restorer = (void (*)(void))0x406000ULL;
+    g_task.sighand[rtsig].sa_flags = SA_SIGINFO;
+    g_task.sigq[0].used = 1;
+    g_task.sigq[0].sig = (uint8_t)rtsig;
+    g_task.sigq[0].si_code = SI_QUEUE;
+    g_task.sigq[0].sender_pid = 321;
+    g_task.sigq[0].sender_uid = 0;
+    g_task.sigq[0].seq = 1;
+    g_task.sigq[0].sigval_raw = 0xCAFEBABEULL;
+    __atomic_store_n(&g_task.signal, SIG_BIT(rtsig), __ATOMIC_RELAXED);
+
+    int delivered = arch_do_signal_delivery(&g_regs);
+    assert_eq(1, delivered);
+    assert_eq(3, arch_signal_copy_calls);
+    assert_eq((uint64_t)rtsig, g_regs.rdi);
+    assert_eq(g_regs.rsp + 8 + sizeof(struct sigframe), g_regs.rsi);
+    assert_eq(0ULL, g_regs.rsi & 15ULL);
+    assert_eq(0ULL, g_regs.rdx);
+    assert_eq(g_regs.rsi, arch_signal_copy_dst[2]);
+    assert_eq(sizeof(siginfo_t), arch_signal_copy_len[2]);
+
+    siginfo_t got_si;
+    memcpy(&got_si, arch_signal_copy_bytes[2], sizeof(got_si));
+    assert_eq(rtsig, got_si.si_signo);
+    assert_eq(SI_QUEUE, got_si.si_code);
+    assert_eq(321, got_si.si_pid);
+    assert_eq(0xCAFEBABEULL, (uint64_t)(uintptr_t)got_si.si_ptr);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
+}
+
+static void test_sa_restart_rewinds_rip_and_rax(void)
+{
+    TEST_SUITE("arch_do_signal_delivery — SA_RESTART rewinds saved rip by 2 and restores orig rax");
+    reset_fixture();
+    populate_sample_user_regs(&g_regs);
+    arch_signal_range_ok = true;
+    g_regs.rip = 0x401002ULL;
+    g_regs.rax = (uint64_t)(int64_t)-EINTR;
+
+    g_task.syscall_restart_pending = true;
+    g_task.syscall_restart_nr = SYS_read;
+    g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))0x405000ULL;
+    g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))0x406000ULL;
+    g_task.sighand[SIGUSR1].sa_flags = SA_RESTART;
+    __atomic_store_n(&g_task.signal, SIG_BIT(SIGUSR1), __ATOMIC_RELAXED);
+
+    assert_eq(1, arch_do_signal_delivery(&g_regs));
+    assert_true(!g_task.syscall_restart_pending);
+    assert_eq(2, arch_signal_copy_calls);
+
+    struct sigframe saved;
+    memcpy(&saved, arch_signal_copy_bytes[1], sizeof(saved));
+    assert_eq(0x401000ULL, saved.rip);
+    assert_eq((uint64_t)SYS_read, saved.rax);
+
+    /* Without SA_RESTART, saved frame keeps -EINTR and original rip */
+    reset_fixture();
+    populate_sample_user_regs(&g_regs);
+    arch_signal_range_ok = true;
+    g_regs.rip = 0x401002ULL;
+    g_regs.rax = (uint64_t)(int64_t)-EINTR;
+    g_task.syscall_restart_pending = true;
+    g_task.syscall_restart_nr = SYS_read;
+    g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))0x405000ULL;
+    g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))0x406000ULL;
+    g_task.sighand[SIGUSR1].sa_flags = 0;
+    __atomic_store_n(&g_task.signal, SIG_BIT(SIGUSR1), __ATOMIC_RELAXED);
+
+    assert_eq(1, arch_do_signal_delivery(&g_regs));
+    memcpy(&saved, arch_signal_copy_bytes[1], sizeof(saved));
+    assert_eq(0x401002ULL, saved.rip);
+    assert_eq((uint64_t)(int64_t)-EINTR, saved.rax);
+}
+
+HOST_CASE(arch_signal_delivery, test_sa_siginfo_delivery_and_sigreturn, NULL, test_sa_siginfo_delivery_and_sigreturn, NULL);
+HOST_CASE(arch_signal_delivery, test_sa_restart_rewinds_rip_and_rax, NULL, test_sa_restart_rewinds_rip_and_rax, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

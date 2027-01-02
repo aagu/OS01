@@ -949,16 +949,24 @@ int arch_do_signal_delivery(pt_regs_t *regs)
     }
 
     struct signal_delivery_action act;
+    bool stopped_then_continued = false;
     for (;;) {
         act = signal_dequeue_action(current);
-        if (act.kind == SIGNAL_ACTION_NONE)
+        if (act.kind == SIGNAL_ACTION_NONE) {
+            if (stopped_then_continued && current->syscall_restart_pending) {
+                regs->rip -= 2;
+                regs->rax = current->syscall_restart_nr;
+                current->syscall_restart_pending = false;
+            }
             return 0;
+        }
 
         if (act.kind == SIGNAL_ACTION_STOP) {
             if (regs->rflags & 0x200ULL) {
                 __asm__ __volatile__("sti" ::: "memory");
             }
             sched_do_stop(act.sig, act.cont_seq);
+            stopped_then_continued = true;
             /* Re-check pending signals after SIGCONT / SIGKILL wakeup. */
             continue;
         }
@@ -988,9 +996,11 @@ int arch_do_signal_delivery(pt_regs_t *regs)
 
     /* ── Registered handler (SIGNAL_ACTION_HANDLE) ──────────
      * 1. Compute aligned user RSP (SysV ABI: RSP%16==8 after iretq,
-     *    so sigframe at new_rsp+8 and sigframe.fp at new_rsp+216 are
-     *    both 16-byte aligned). */
-    size_t total = sizeof(struct sigframe) + 8;  // 720 + 8 = 728
+     *    so sigframe at new_rsp+8, sigframe.fp at new_rsp+216, and
+     *    optional siginfo_t at new_rsp+728 are all 16-byte aligned). */
+    bool want_siginfo = (act.sa_flags & SA_SIGINFO) != 0;
+    size_t total = sizeof(struct sigframe) + 8 +
+                   (want_siginfo ? sizeof(siginfo_t) : 0);
     uint64_t new_rsp = ((regs->rsp - total - 8) & ~15UL) + 8;
 
     /* 2. Fast-reject before allocating the staged frame. */
@@ -1017,27 +1027,57 @@ int arch_do_signal_delivery(pt_regs_t *regs)
     frame->rip = regs->rip; frame->cs  = regs->cs;  frame->rflags = regs->rflags;
     frame->rsp = regs->rsp; frame->ss  = regs->ss;
     frame->blocked = current->blocked;
+    /* SA_RESTART: rewind saved RIP by 2 bytes (both `int $0x80` and
+     * `syscall` are 2-byte instructions and both return via iretq) and
+     * restore original syscall number into saved RAX. */
+    if (current->syscall_restart_pending && (act.sa_flags & SA_RESTART)) {
+        frame->rip = regs->rip - 2;
+        frame->rax = current->syscall_restart_nr;
+    }
     /* Stash the interrupted task's live x87/SSE state (the kernel never
      * uses FPU/SSE, so the hardware registers still belong to current). */
     x86_fpu_save(frame->fp);
 
+    siginfo_t *si = NULL;
+    uint64_t si_uaddr = new_rsp + 8 + sizeof(struct sigframe);
+    if (want_siginfo) {
+        si = kmalloc(sizeof(*si));
+        if (!si) {
+            kfree(frame_raw);
+            return 0;
+        }
+        memset(si, 0, sizeof(*si));
+        si->si_signo = act.sig;
+        si->si_errno = 0;
+        si->si_code  = act.si_code;
+        si->si_pid   = act.sender_pid;
+        si->si_uid   = act.sender_uid;
+        si->si_ptr   = (void *)(uintptr_t)act.sigval_raw;
+    }
+
     /* 4. Authoritative write via user VIRTUAL addresses.
-     *    If either copy fails the signal stays pending and regs are
+     *    If any copy fails the signal stays pending and regs are
      *    untouched — the next return-to-userspace retries. */
     uint64_t tramp = (uint64_t)(uintptr_t)act.restorer;
-    if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0) {
+    if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0 ||
+        copy_to_user_ft((void *)(new_rsp + 8), frame, sizeof(*frame)) < 0 ||
+        (want_siginfo && copy_to_user_ft((void *)si_uaddr, si, sizeof(*si)) < 0)) {
+        if (si)
+            kfree(si);
         kfree(frame_raw);
         return 0;  // keep pending — do NOT touch regs
     }
-    if (copy_to_user_ft((void *)(new_rsp + 8), frame,
-                        sizeof(*frame)) < 0) {
-        kfree(frame_raw);
-        return 0;  // keep pending — do NOT touch regs
-    }
+    if (si)
+        kfree(si);
     kfree(frame_raw);
 
     /* 5. Rewrite pt_regs → RESTORE_ALL → iretq → handler */
+    current->syscall_restart_pending = false;
     regs->rdi = (uint64_t)act.sig;
+    if (want_siginfo) {
+        regs->rsi = si_uaddr;
+        regs->rdx = 0;  /* ucontext_t * = NULL */
+    }
     regs->rip = (uint64_t)(uintptr_t)act.handler;
     regs->rsp = new_rsp;
     regs->cs  = ARCH_USER_CS;  // 0x2b: ring 3 code (GDT index 5 | RPL 3)
@@ -1046,7 +1086,7 @@ int arch_do_signal_delivery(pt_regs_t *regs)
     regs->es  = ARCH_USER_DS;
 
     /* 6. Commit mask update and clear pending bit. */
-    signal_commit_handler(current, act.sig, act.sa_mask);
+    signal_commit_handler(current, &act);
     return 1;  // handler delivered
 }
 
@@ -1064,8 +1104,9 @@ void do_system_call(pt_regs_t *regs, uint64_t error_code __attribute__((unused))
     }
 #endif
 
+    uint64_t orig_rax = regs->rax;
     syscall_ctx_t syscall_ctx = {
-        .nr = regs->rax,
+        .nr = orig_rax,
         .args = { regs->rdi, regs->rsi, regs->rdx,
                   regs->r10, regs->r8, regs->r9 },
         .arch_frame = regs,
@@ -1084,14 +1125,26 @@ void do_system_call(pt_regs_t *regs, uint64_t error_code __attribute__((unused))
                       (unsigned long)regs->rdx);
         result = syscall_dispatch(&syscall_ctx);
     }
-    if (!syscall_ctx.suppress_writeback)
+    if (!syscall_ctx.suppress_writeback) {
         regs->rax = (uint64_t)result;
+        if (result == -EINTR &&
+            syscall_is_restartable(syscall_ctx.nr, syscall_ctx.args[1],
+                                   syscall_ctx.args[3])) {
+            current->syscall_restart_pending = true;
+            current->syscall_restart_nr = orig_rax;
+        } else {
+            current->syscall_restart_pending = false;
+        }
+    } else {
+        current->syscall_restart_pending = false;
+    }
 
     // ── Signal delivery ──────────────────────────────────────
     // Runs after every syscall that returns to user mode.
     // For signals that kill (SIG_DFL + fatal), do_exit() calls
     // switch_to() and never returns.
     context_run_return_work(regs, CONTEXT_RETURN_SIGNAL_ONLY);
+    current->syscall_restart_pending = false;
 }
 
 void sys_vector_install()
