@@ -224,10 +224,12 @@ static int check_kernel_map(void)
  * DAIF and returns true when DAIF.I (bit 7 in `mrs daif`) is set.
  * Wrapped in __aarch64__ because the host-test harness (x86 clang)
  * doesn't have DAIF. */
+#ifndef NDEBUG
 static inline int vmm_irqs_disabled(void)
 {
     return arch_irqs_disabled() ? 1 : 0;
 }
+#endif
 
 static inline void vmm_debug_assert_irqs_enabled(const char *where)
 {
