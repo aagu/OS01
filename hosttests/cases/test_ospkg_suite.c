@@ -3607,7 +3607,107 @@ static void test_replaces_migration_and_recovery(void)
     ospkg_rm_rf(base);
 }
 
+
+static void test_fetch_retry_and_diagnostics(void)
+{
+    char base[OSPKG_MAX_PATH];
+    snprintf(base, sizeof(base), "/tmp/ospkg-fetch-test-%ld", (long)getpid());
+    ospkg_rm_rf(base);
+    assert(ospkg_mkdir_p(base, 0755) == 0);
+
+    char mock_curl[OSPKG_MAX_PATH];
+    char state_file[OSPKG_MAX_PATH];
+    char out_file[OSPKG_MAX_PATH];
+    snprintf(mock_curl, sizeof(mock_curl), "%s/mock_curl.sh", base);
+    snprintf(state_file, sizeof(state_file), "%s/state.txt", base);
+    snprintf(out_file, sizeof(out_file), "%s/downloaded.bin", base);
+
+    write_str(mock_curl,
+              "#!/bin/sh\n"
+              "STATE=\"$OSPKG_TEST_CURL_STATE\"\n"
+              "COUNT=0\n"
+              "if [ -f \"$STATE\" ]; then COUNT=$(cat \"$STATE\"); fi\n"
+              "COUNT=$((COUNT + 1))\n"
+              "echo \"$COUNT\" > \"$STATE\"\n"
+              "URL=\"\"\n"
+              "MAXTIME=\"\"\n"
+              "PREV=\"\"\n"
+              "for a in \"$@\"; do\n"
+              "  if [ \"$PREV\" = \"--max-time\" ]; then MAXTIME=\"$a\"; fi\n"
+              "  PREV=\"$a\"\n"
+              "  URL=\"$a\"\n"
+              "done\n"
+              "case \"$URL\" in\n"
+              "  *transient28*)\n"
+              "    if [ \"$COUNT\" -eq 1 ]; then\n"
+              "      echo 'curl: (28) Operation timed out after 30000 ms' >&2\n"
+              "      exit 28\n"
+              "    fi\n"
+              "    printf 'payload-ok-t=%s' \"$MAXTIME\"\n"
+              "    exit 0\n"
+              "    ;;\n"
+              "  *http404*)\n"
+              "    echo 'curl: (22) The requested URL returned error: 404 Not Found' >&2\n"
+              "    exit 22\n"
+              "    ;;\n"
+              "  *http503*)\n"
+              "    if [ \"$COUNT\" -eq 1 ]; then\n"
+              "      echo 'curl: (22) The requested URL returned error: 503 Service Unavailable' >&2\n"
+              "      exit 22\n"
+              "    fi\n"
+              "    printf 'mem-ok-503'\n"
+              "    exit 0\n"
+              "    ;;\n"
+              "  *oversize*)\n"
+              "    printf '0123456789ABCDEF'\n"
+              "    exit 0\n"
+              "    ;;\n"
+              "esac\n"
+              "exit 1\n");
+    assert(chmod(mock_curl, 0755) == 0);
+
+    assert(setenv("OSPKG_TEST_CURL_BIN", mock_curl, 1) == 0);
+    assert(setenv("OSPKG_TEST_CURL_STATE", state_file, 1) == 0);
+    assert(setenv("OSPKG_TEST_NO_SLEEP", "1", 1) == 0);
+
+    /* 1. Transient curl exit 28 retries and succeeds, honoring custom timeout=45 */
+    unlink(state_file);
+    ospkg_fetch_set_policy(45, 2);
+    assert(ospkg_fetch_url("http://example.invalid/transient28", out_file, 1024) == OSPKG_OK);
+    assert_file_eq(out_file, "payload-ok-t=45");
+    assert_file_eq(state_file, "2\n");
+
+    /* 2. HTTP 404 (exit 22) fails fast without retrying */
+    unlink(state_file);
+    char *mbuf = NULL;
+    size_t mlen = 0;
+    assert(ospkg_fetch_url_mem("http://example.invalid/http404", 1024, &mbuf, &mlen) == OSPKG_ERR_IO);
+    assert(mbuf == NULL);
+    assert_file_eq(state_file, "1\n");
+
+    /* 3. HTTP 503 (exit 22) retries and succeeds */
+    unlink(state_file);
+    assert(ospkg_fetch_url_mem("http://example.invalid/http503", 1024, &mbuf, &mlen) == OSPKG_OK);
+    assert(mbuf != NULL && mlen == 10 && strcmp(mbuf, "mem-ok-503") == 0);
+    free(mbuf);
+    mbuf = NULL;
+    assert_file_eq(state_file, "2\n");
+
+    /* 4. max_bytes overflow fails fast with OSPKG_ERR_VERIFY without retrying */
+    unlink(state_file);
+    assert(ospkg_fetch_url("http://example.invalid/oversize", out_file, 8) == OSPKG_ERR_VERIFY);
+    assert_file_eq(state_file, "1\n");
+
+    /* Restore default fetch policy and clean env */
+    ospkg_fetch_set_policy(0, OSPKG_FETCH_DEFAULT_RETRIES);
+    unsetenv("OSPKG_TEST_CURL_BIN");
+    unsetenv("OSPKG_TEST_CURL_STATE");
+    unsetenv("OSPKG_TEST_NO_SLEEP");
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_dry_run_two_tier_preview, NULL, test_dry_run_two_tier_preview, NULL)
+HOST_CASE(ospkg, test_fetch_retry_and_diagnostics, NULL, test_fetch_retry_and_diagnostics, NULL)
 HOST_CASE(ospkg, test_replaces_migration_and_recovery, NULL, test_replaces_migration_and_recovery, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

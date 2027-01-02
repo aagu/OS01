@@ -8,7 +8,7 @@
 static void print_usage(void)
 {
     fprintf(stderr,
-            "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] [-q|--quiet] <command> [args]\n"
+            "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--timeout <sec>] [--retries <n>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] [-q|--quiet] <command> [args]\n"
             "Options:\n"
             "  -q, --quiet          Disable progress output (auto-off when stderr is not a TTY)\n"
             "Commands:\n"
@@ -646,6 +646,8 @@ static int ospkg_main_impl(int argc, char **argv)
     bool quiet = false;
     const char *ntp_server = NULL;
     const char *dev_repo = NULL;
+    const char *timeout_opt = NULL;
+    const char *retries_opt = NULL;
 #ifdef OSPKG_TEST_LOCAL_REPO
     const char *local_repo = NULL;
 #endif
@@ -693,6 +695,18 @@ static int ospkg_main_impl(int argc, char **argv)
                 return OSPKG_ERR_IO;
             }
             dev_repo = argv[++i];
+        } else if (strcmp(argv[i], "--timeout") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            timeout_opt = argv[++i];
+        } else if (strcmp(argv[i], "--retries") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            retries_opt = argv[++i];
 #ifdef OSPKG_TEST_LOCAL_REPO
         } else if (strcmp(argv[i], "--local-repo") == 0) {
             if (i + 1 >= argc) {
@@ -744,6 +758,33 @@ static int ospkg_main_impl(int argc, char **argv)
     ctx.allow_downgrade = allow_downgrade;
     ctx.dry_run = dry_run;
     ctx.no_time_sync = no_time_sync;
+    ctx.fetch_timeout_sec = 0;
+    ctx.fetch_retries = OSPKG_FETCH_DEFAULT_RETRIES;
+    {
+        const char *ts = timeout_opt ? timeout_opt : getenv("OSPKG_FETCH_TIMEOUT");
+        if (ts && ts[0]) {
+            char *endp = NULL;
+            unsigned long v = strtoul(ts, &endp, 10);
+            if (!endp || *endp != '\0' || v < OSPKG_FETCH_MIN_TIMEOUT_SEC || v > OSPKG_FETCH_MAX_TIMEOUT_SEC) {
+                fprintf(stderr, "ospkg: invalid timeout '%s' (expected %u..%u)\n",
+                        ts, OSPKG_FETCH_MIN_TIMEOUT_SEC, OSPKG_FETCH_MAX_TIMEOUT_SEC);
+                return OSPKG_ERR_IO;
+            }
+            ctx.fetch_timeout_sec = (uint32_t)v;
+        }
+        const char *rs = retries_opt ? retries_opt : getenv("OSPKG_FETCH_RETRIES");
+        if (rs && rs[0]) {
+            char *endp = NULL;
+            unsigned long v = strtoul(rs, &endp, 10);
+            if (!endp || *endp != '\0' || v > OSPKG_FETCH_MAX_RETRIES) {
+                fprintf(stderr, "ospkg: invalid retries '%s' (expected 0..%u)\n",
+                        rs, OSPKG_FETCH_MAX_RETRIES);
+                return OSPKG_ERR_IO;
+            }
+            ctx.fetch_retries = (uint32_t)v;
+        }
+        ospkg_fetch_set_policy(ctx.fetch_timeout_sec, ctx.fetch_retries);
+    }
     if (ntp_server) {
         if (strlen(ntp_server) >= sizeof(ctx.ntp_server)) {
             fprintf(stderr, "ospkg: --ntp-server value too long\n");
