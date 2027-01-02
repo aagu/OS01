@@ -23,6 +23,22 @@ ospkg verify
 | 卸载并清除配置 | `ospkg purge <包名>` |
 | 清理不再需要的自动依赖 | `ospkg autoremove` |
 | 恢复未完成的事务 | `ospkg recover` |
+| 校准系统时钟 | `ospkg sync-time` |
+
+无电池 RTC 设备在 `update`/`install`/`upgrade` 遇到 HTTPS 仓库且系统时间早于 2025-01-01 时，会自动通过 SNTP/HTTP `Date` 校准时间；可用 `--no-time-sync` 或 `OSPKG_NO_TIME_SYNC=1` 关闭，用 `--ntp-server <host[:port]>` 指定服务器。
+
+### 常用全局选项
+
+| 选项 | 说明 |
+| --- | --- |
+| `--dry-run` | 预览变更；存在未缓存或过期缓存时自动降级为索引级预览 |
+| `--root <dir>` | 对指定根目录离线操作（自举/镜像维护） |
+| `--dev-repo <url>` | 非持久化未签名开发仓模式（不写签名状态，同 version/revision 可按 `sha256` 差异重装） |
+| `--timeout <sec>` / `--retries <n>` | 下载超时与重试次数（也可用 `OSPKG_FETCH_TIMEOUT` / `OSPKG_FETCH_RETRIES`；仅对瞬态网络错误与 429/5xx 重试） |
+
+### 包更名与自升级
+
+包更名通过配方中的可选 `replaces` 声明，`upgrade` 时自动完成旧包退役与文件所有权移交。运行 M2 之前版本（如 `ospkg 0.2.0`）的设备升级 `ospkg` 前，先按[旧版 `ospkg` 一次性 Bootstrap 自升级指南](../pkg/bootstrap-upgrade.md)受管引导一次。
 
 ## 进度提示
 

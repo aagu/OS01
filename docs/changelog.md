@@ -5,6 +5,9 @@
 
 ## 2027-01-02
 
+- docs(roadmap,ospkg): **路线图清理——移除全部闭环的 `OSPKG` 与 P2 治理专题并同步配套文档**：
+  - `OSPKG-1..14`（M1–M6）与 P2 架构治理（前六轮 49 项 + 第七轮 `DUP-22..25` / `ABS-S18..19` / `ABS-D12`）未完成项均归 0：删除待办总览对应行与两个专题章节，推进顺序收敛为 `OSREF-1` / `OSREF-6` 及 P2–P5 遗留项；基准更新至 `5ab5fcbe8`。
+  - 「近期闭环索引」窗口收紧为 2027-01-01 ~ 2027-01-02（保留 `DUP-23` + `ABS-S19` 及 2027-01-01 的 `ABS-D12`/`DUP-25`/`DUP-24`/`ABS-S18`/`libgui` 退役共 6 条，更早条目仍可在本文件按日期查阅）；同步 `docs/ospkg/README.md` 补齐 `sync-time`、常用全局选项、`replaces` 包更名迁移与旧版自升级指引链接。
 - refactor(kernel,acpi): **`DUP-23` + `ABS-S19` ACPI 跨架构收敛——IOVA 映射编排上提与 I/O 端口门面单一入口**（[report](superpowers/reports/2027-01-02-dup-23-abs-s19-acpi-map-report.md)）：
   - `DUP-23`：新增 `kernel/acpi/acpi_map.c` + `kernel/include/acpi/acpi_map.h`（`acpi_map_ops_t`：`iova_base` 窗口基址、一次性 `arch_init`（x86 页表锁初始化）、按范围 `pte_flags_for_range` 内存属性、单页 `map_page`/`unmap_page`、可选 `post_unmap_sync` TLB 同步）；`acpi_map_range()`/`acpi_unmap_range()` 统一此前双架构逐行重复的 `acpi_iova_align_range` → 延迟窗口初始化 → `acpi_iova_alloc_pages` → 逐页映射失败回滚 → `acpi_iova_free_pages` 编排；双架构 `acpi_arch.c` 仅保留单页回调（x86_64 保留手写 4K walker——`arch_vmm_map_4k_new()` 语义 API 为 aarch64 专属，无统一接口可复用；aarch64 包装 `arch_vmm_map_4k_new`/`arch_vmm_unmap_4k`，`a64_phys_is_normal_memory` 收敛为按范围属性回调），x86 321→300 行、aarch64 199→136 行；`kernel_map` 空指针前置检查保留在架构包装，`arch_acpi_map/unmap` 门面签名与 `uacpi_osal.c` 调用点零改动。
   - `ABS-S19`：`arch_acpi_io_{read,write}{8,16,32}()` 6 个按位宽强制架构符号收敛为 `arch_acpi_io_read/write(port, width, ...)` 单一入口（width ∈ 1/2/4 字节）；weak `-ENOTSUP` 默认实现放 `kernel/acpi/uacpi_osal.c` SystemIO 段，`x86_64/acpi/acpi_arch.c` 强符号覆盖（inb/inw/ind、outb/outw/outd 宽度分发），aarch64 删除 41 行纯 `-ENOTSUP` 空桩零架构符号；OSL 侧 6 个 `uacpi_kernel_io_*` 收敛经 `osal_io_read/write` 宽度分发，uACPI API 面不变。符号解析实测：x86_64 最终 kernel.elf 为 `T`（强覆盖生效）、aarch64 为 `W`（默认兜底）。
