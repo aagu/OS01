@@ -10,6 +10,7 @@
 #include <fs/procfs_fmt.h>
 #include <sched/capacity_types.h>
 #include <arch/thermal.h>
+#include <arch/cpufreq.h>
 
 #include <errno.h>
 #include <stdarg.h>
@@ -383,6 +384,115 @@ int procfs_fmt_mounts(const struct procfs_mount_entry *entries, size_t count,
                       src, tgt, fst, opts);
         if (rc < 0)
             return rc;
+    }
+    return (int)off;
+}
+
+/* ── /proc/cpufreq ─────────────────────────────────────────────────── */
+
+static const char *cpufreq_state_str(uint32_t state)
+{
+    switch (state) {
+    case CPUFREQ_OK:          return "ok";
+    case CPUFREQ_STATIC_META: return "static_meta";
+    case CPUFREQ_UNSUPPORTED: return "unsupported";
+    case CPUFREQ_READ_ERROR:  return "read_error";
+    case CPUFREQ_STALE:       return "stale";
+    default:                  return "unknown";
+    }
+}
+
+static const char *cpufreq_reason_str(uint32_t reason)
+{
+    switch (reason) {
+    case CPUFREQ_REASON_NONE:                return "none";
+    case CPUFREQ_REASON_BACKEND_UNAVAILABLE: return "backend_unavailable";
+    case CPUFREQ_REASON_HYPERVISOR:          return "hypervisor";
+    case CPUFREQ_REASON_NO_APERF_MPERF:      return "no_aperf_mperf";
+    case CPUFREQ_REASON_NO_INVARIANT_TSC:    return "no_invariant_tsc";
+    case CPUFREQ_REASON_NO_BASE_FREQ:        return "no_base_freq";
+    case CPUFREQ_REASON_NO_CPC:              return "no_cpc";
+    case CPUFREQ_REASON_CPC_PCC_ONLY:        return "cpc_pcc_only";
+    case CPUFREQ_REASON_CPC_META_ONLY:       return "cpc_meta_only";
+    case CPUFREQ_REASON_REG_READ:            return "reg_read";
+    case CPUFREQ_REASON_INVALID_DELTA:       return "invalid_delta";
+    default:                                 return "unknown";
+    }
+}
+
+static const char *cpufreq_source_str(uint32_t source)
+{
+    switch (source) {
+    case CPUFREQ_SOURCE_NONE:            return "none";
+    case CPUFREQ_SOURCE_X86_APERF_MPERF: return "x86_aperf";
+    case CPUFREQ_SOURCE_ACPI_CPPC_META:  return "acpi_cppc_meta";
+    default:                             return "unknown";
+    }
+}
+
+static const char *cpufreq_cpc_space_str(uint32_t space)
+{
+    switch (space) {
+    case CPUFREQ_CPC_SPACE_NONE:   return "none";
+    case CPUFREQ_CPC_SPACE_SYSMEM: return "sysmem";
+    case CPUFREQ_CPC_SPACE_PCC:    return "pcc";
+    case CPUFREQ_CPC_SPACE_FFH:    return "ffh";
+    case CPUFREQ_CPC_SPACE_OTHER:  return "other";
+    default:                       return "unknown";
+    }
+}
+
+static const char *cpufreq_tristate_str(int8_t v)
+{
+    if (v > 0) return "1";
+    if (v == 0) return "0";
+    return "na";
+}
+
+int procfs_fmt_cpufreq(const struct procfs_cpufreq_snap *s,
+                       char *buf, size_t bufsz)
+{
+    if (!s || !buf || bufsz == 0)
+        return -EINVAL;
+
+    size_t off = 0;
+    const char *backend = s->backend[0] ? s->backend : "none";
+    int rc;
+
+    if ((rc = emit(buf, bufsz, &off,
+                   "Version: 1\n"
+                   "SampleNs: %llu\n"
+                   "Backend: %s\n"
+                   "TscInvariant: %s\n"
+                   "Arat: %s\n"
+                   "CpuCount: %u\n",
+                   (unsigned long long)s->sample_ns,
+                   backend,
+                   cpufreq_tristate_str(s->tsc_invariant),
+                   cpufreq_tristate_str(s->arat),
+                   (unsigned)s->ncpu)) < 0) {
+        return rc;
+    }
+
+    for (uint32_t i = 0; i < s->ncpu; i++) {
+        const struct procfs_cpufreq_cpu *c = &s->cpu[i];
+        if ((rc = emit(buf, bufsz, &off,
+                       "cpu%u:\tonline=%u state=%s reason=%s source=%s"
+                       " cpc_space=%s cur_khz=%u base_khz=%u min_khz=%u"
+                       " max_khz=%u sampled_ns=%llu\n",
+                       (unsigned)i,
+                       (unsigned)(c->online ? 1u : 0u),
+                       cpufreq_state_str(c->state),
+                       cpufreq_reason_str(c->reason),
+                       cpufreq_source_str(c->source),
+                       cpufreq_cpc_space_str(c->cpc_space),
+                       (unsigned)c->cur_khz,
+                       (unsigned)c->base_khz,
+                       (unsigned)c->min_khz,
+                       (unsigned)c->max_khz,
+                       (unsigned long long)c->sampled_ns)) < 0) {
+            return rc;
+        }
     }
     return (int)off;
 }

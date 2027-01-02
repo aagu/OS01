@@ -52,6 +52,7 @@
 #include <sched/accounting.h>
 #include <sched/capacity_types.h>
 #include <arch/thermal.h>
+#include <arch/cpufreq.h>
 #include <arch/clocksource.h>
 #include <arch/spinlock.h>
 #include <memory/pmm.h>
@@ -299,6 +300,70 @@ static int build_stat(struct procfs_snapshot **out)
 }
 
 // ── /proc/cpuinfo ─────────────────────────────────────────────────
+static int build_cpufreq(struct procfs_snapshot **out)
+{
+    uint32_t ncpu = num_cpus;
+    if (ncpu > PROCFS_CPUFREQ_MAX_CPUS)
+        ncpu = PROCFS_CPUFREQ_MAX_CPUS;
+
+    size_t text_cap = (size_t)PROCFS_CPUFREQ_HDR_CAP +
+                      (size_t)ncpu * PROCFS_CPUFREQ_LINE_CAP;
+    size_t snap_sz = sizeof(struct procfs_cpufreq_snap) +
+                     (size_t)ncpu * sizeof(struct procfs_cpufreq_cpu);
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + text_cap);
+    if (!s)
+        return -ENOMEM;
+
+    struct procfs_cpufreq_snap *cs = kmalloc(snap_sz);
+    if (!cs) {
+        kfree(s);
+        return -ENOMEM;
+    }
+    memset(cs, 0, snap_sz);
+
+    struct cpufreq_global_info gi;
+    arch_cpufreq_global_info(&gi);
+    const char *bname = (gi.backend_name && gi.backend_name[0]) ? gi.backend_name : "none";
+    strncpy(cs->backend, bname, sizeof(cs->backend) - 1u);
+    cs->backend[sizeof(cs->backend) - 1u] = '\0';
+    cs->tsc_invariant = gi.tsc_invariant;
+    cs->arat          = gi.arat;
+    cs->sample_ns     = arch_clocksource_read_ns();
+    cs->ncpu          = ncpu;
+
+    for (uint32_t cpu = 0; cpu < ncpu; cpu++) {
+        uint32_t online = 0u;
+        struct sched_cpu_capacity_info ci;
+        if (sched_capacity_read_cpu(cpu, &ci) == 0)
+            online = ci.online ? 1u : 0u;
+
+        struct cpufreq_sample sample;
+        cpufreq_read(cpu, &sample);
+
+        cs->cpu[cpu].online     = online;
+        cs->cpu[cpu].state      = sample.state;
+        cs->cpu[cpu].reason     = sample.reason;
+        cs->cpu[cpu].source     = sample.source;
+        cs->cpu[cpu].cpc_space  = sample.cpc_space;
+        cs->cpu[cpu].cur_khz    = sample.cur_khz;
+        cs->cpu[cpu].base_khz   = sample.base_khz;
+        cs->cpu[cpu].min_khz    = sample.min_khz;
+        cs->cpu[cpu].max_khz    = sample.max_khz;
+        cs->cpu[cpu].sampled_ns = sample.sampled_ns;
+    }
+
+    int n = procfs_fmt_cpufreq(cs, s->data, text_cap);
+    kfree(cs);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
 static int build_cpuinfo(struct procfs_snapshot **out)
 {
     uint32_t ncpu = num_cpus;
@@ -538,6 +603,9 @@ int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap)
     case PROCFS_TYPE_CPUINFO:
         rc = build_cpuinfo(&s);
         break;
+    case PROCFS_TYPE_CPUFREQ:
+        rc = build_cpufreq(&s);
+        break;
     case PROCFS_TYPE_THERMAL:
         rc = build_thermal(&s);
         break;
@@ -608,6 +676,9 @@ int procfs_open_file(struct file *f)
         break;
     case PROCFS_TYPE_CPUINFO:
         rc = build_cpuinfo(&s);
+        break;
+    case PROCFS_TYPE_CPUFREQ:
+        rc = build_cpufreq(&s);
         break;
     case PROCFS_TYPE_THERMAL:
         rc = build_thermal(&s);

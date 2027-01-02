@@ -37,6 +37,7 @@
 #define PROCFS_TYPE_CMDLINE   20  // /proc/<pid>/cmdline
 #define PROCFS_TYPE_TRACE     21  // /proc/trace    (per-CPU event snapshot; KERNEL_EVENT_TRACE=1 builds)
 #define PROCFS_TYPE_CPUINFO   22  // /proc/cpuinfo  (per-CPU capacity & tier topology)
+#define PROCFS_TYPE_CPUFREQ   23  // /proc/cpufreq  (read-only per-CPU frequency telemetry)
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 

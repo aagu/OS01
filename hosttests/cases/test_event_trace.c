@@ -1115,24 +1115,24 @@ static void test_trace_node(void)
 {
     static const char *const fixed[] = {
         "self", "meminfo", "stat", "thermal", "netstat", "devices", "platform",
-        "boot_id", "block", "mounts", "dmesg", "usbstat", "cpuinfo",
+        "boot_id", "block", "mounts", "dmesg", "usbstat", "cpuinfo", "cpufreq",
     };
     char name[64];
     int type;
     uint64_t size;
 
     evt_procfs_reset();
-    /* The original thirteen entries keep their order; /proc/trace is 13. */
-    for (uint64_t i = 0; i < 13; i++) {
+    /* The fourteen fixed entries keep their order; /proc/trace is 14. */
+    for (uint64_t i = 0; i < 14; i++) {
         assert(evt_procfs_readdir(i, name, sizeof(name), &type, &size) == 0);
         assert(strcmp(name, fixed[i]) == 0);
     }
-    assert(evt_procfs_readdir(13, name, sizeof(name), &type, &size) == 0);
-    assert(strcmp(name, "trace") == 0 && type == EVT_VFS_FILE && size == 0);
-    /* The per-process directories start at 14, and the scan is told so. */
     assert(evt_procfs_readdir(14, name, sizeof(name), &type, &size) == 0);
+    assert(strcmp(name, "trace") == 0 && type == EVT_VFS_FILE && size == 0);
+    /* The per-process directories start at 15, and the scan is told so. */
+    assert(evt_procfs_readdir(15, name, sizeof(name), &type, &size) == 0);
     assert(strcmp(name, "100") == 0 && type == 2);
-    assert(evt_procfs_task_base() == 14);
+    assert(evt_procfs_task_base() == 15);
 
     /* Lookup resolves it, and it is recognized by identity + type only. */
     assert(evt_procfs_lookup("trace") == 0);
