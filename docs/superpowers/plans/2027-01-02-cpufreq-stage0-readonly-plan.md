@@ -26,13 +26,13 @@
 
 * **New `kernel/driver/cpufreq.c`**:
 
-  * Mirror `kernel/driver/thermal.c`: allocate `cache[cap]` sized by `percpu_table_capacity()`, initialize per-slot `spinlock_T` + `CPUFREQ_UNSUPPORTED / BACKEND_UNAVAILABLE`, invoke `arch_cpufreq_init()`, and publish `cache_capacity` with `__ATOMIC_RELEASE`.
+  * Mirror `kernel/driver/thermal.c`: allocate `cache[cap]` sized by `num_cpus` (fallback `1`), initialize per-slot `spinlock_T` + `CPUFREQ_UNSUPPORTED / BACKEND_UNAVAILABLE`, publish readiness, invoke `arch_cpufreq_init()` (which populates slots via `cpufreq_publish()`).
 
   * Implement `cpufreq_publish()` / `cpufreq_read()` with strict leaf-lock `irqsave` discipline; apply read-side 3 s staleness demotion **only** to `CPUFREQ_OK` (`CPUFREQ_STATIC_META` exempt).
 
   * Provide `__attribute__((weak))` defaults for all four `arch_cpufreq_*` hooks (explicitly including `__attribute__((weak)) void arch_cpufreq_tick(uint32_t cpu) { (void)cpu; }` so neutral `kernel/time/tick.c` links cleanly on `aarch64` `qemu-virt` and `rpi5`).
 
-  * Register via `register_subsys_deps("cpufreq", cpufreq_subsys_init, ...)` depending on `"percpu"` and `"clocksource"` (always returning `0`).
+  * Register via `register_subsys_deps("cpufreq", cpufreq_subsys_init, ...)` depending on `"clocksource"` (matching `thermal.c`; OS01 has no `"percpu"` subsystem name) and always returning `0`.
 
 * **New `kernel/driver/cpufreq_decode.c`**:
 
@@ -136,7 +136,7 @@
 
   * Implement `acpi_cppc_probe()`:
 
-    * Read MADT via `uacpi_table_find_by_signature(ACPI_MADT_SIGNATURE, &madt_tbl)`, validate header/entry bounds (`entry->length >= 2`, `offset + entry->length <= madt_len`), parse GICC (`0x0B`, `len >= 76`, `flags & ((1u << 0) | (1u << 3))`), reject `(mpidr & 0xFF00000000ULL) != 0` or duplicate lower-24-bit affinity fail-closed, match against `percpu_data[cpu].apic_id` (`cpu < percpu_table_capacity()`), and **always** call `uacpi_table_unref(&madt_tbl)` on every exit path.
+    * Read MADT via `uacpi_table_find_by_signature(ACPI_MADT_SIGNATURE, &madt_tbl)`, validate header/entry bounds (`entry->length >= 2`, `offset + entry->length <= madt_len`), parse GICC (`0x0B`, `len >= 76`, `flags & ((1u << 0) | (1u << 3))`), reject `(mpidr & 0xFF00000000ULL) != 0` or duplicate lower-24-bit affinity fail-closed, match against `percpu_data[cpu].arch_processor_id` (`cpu < percpu_table_capacity()`), and **always** call `uacpi_table_unref(&madt_tbl)` on every exit path.
 
     * Walk namespace for `_HID == "ACPI0007"` (parsing integer or overflow-checked base-10 string `_UID`) and legacy `UACPI_OBJECT_PROCESSOR`.
 

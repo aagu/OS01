@@ -110,13 +110,13 @@ struct cpufreq_global_info {
 - `void arch_cpufreq_global_info(struct cpufreq_global_info *out);`
 
 **Neutral API**:
-- `int  cpufreq_subsys_init(void);` (registered via `register_subsys_deps("cpufreq", cpufreq_subsys_init, ...)` depending on `"percpu"` and `"clocksource"`, always returns `0` so absence never blocks boot)
+- `int  cpufreq_subsys_init(void);` (registered via `register_subsys_deps("cpufreq", cpufreq_subsys_init, ...)` depending on `"clocksource"` — matching `kernel/driver/thermal.c`; OS01 has no `"percpu"` subsystem name and the per-CPU table is published before `SUBSYS_PHASE_STORAGE` — always returns `0` so absence never blocks boot)
 - `void cpufreq_publish(uint32_t cpu, const struct cpufreq_sample *in);`
 - `void cpufreq_read(uint32_t cpu, struct cpufreq_sample *out);`
 
 ### 2.2 Per-CPU Cache & Concurrency Contract (`kernel/driver/cpufreq.c`)
 
-- **Dynamic sizing & release publication**: Mirrors `kernel/driver/thermal.c`. `cpufreq_subsys_init()` allocates `cache[cap]` for `percpu_table_capacity()`, initializes every slot's `spinlock_T` and default `CPUFREQ_UNSUPPORTED / BACKEND_UNAVAILABLE` sample, calls `arch_cpufreq_init()`, and publishes `cache_capacity` with `__ATOMIC_RELEASE`. Any reader or tick arriving before publication sees `cache_capacity == 0` (`__ATOMIC_ACQUIRE`) and fails closed cleanly.
+- **Dynamic sizing & release publication**: Mirrors `kernel/driver/thermal.c`. `cpufreq_subsys_init()` allocates `cache[cap]` for `num_cpus` (fallback `1`), initializes every slot's `spinlock_T` and default `CPUFREQ_UNSUPPORTED / BACKEND_UNAVAILABLE` sample, publishes `s_cpufreq_ready` with `__ATOMIC_RELEASE` so `arch_cpufreq_init()` can populate slots through `cpufreq_publish()`, then calls `arch_cpufreq_init()`. Any reader or tick arriving before publication sees `s_cpufreq_ready == 0` (`__ATOMIC_ACQUIRE`) and fails closed cleanly; pre-init readers never touch the locks.
 - **Leaf-lock discipline (`KERNEL_LOCKDEP=1` & `ASSERT_CAN_SLEEP`)**:
   - `cpufreq_publish(cpu, in)` acquires `cache[cpu].lock` with `irqsave`, copies `struct cpufreq_sample` atomically as a group, and unlocks immediately.
   - `cache[cpu].lock` is a **strict leaf lock**: no MSR read, no AML evaluation, no memory allocation, and no other lock may ever be nested inside it.
@@ -200,15 +200,15 @@ Standalone, lock-free, allocation-free, zero arch headers (compiled directly in 
    - Checks `offset + 2 <= madt_len`, `entry->length >= 2`, and `offset + entry->length <= madt_len` (prevents infinite loop or OOB read on corrupt tables).
    - For `entry->type == ACPI_MADT_ENTRY_TYPE_GICC` (`0x0B`) with `entry->length >= 76`:
      - Checks `flags & (ACPI_MADT_GICC_ENABLED | ACPI_MADT_GICC_ONLINE_CAPABLE)` (`(1u << 0) | (1u << 3)`).
-     - Reads `acpi_uid` (offset `+12`, `uint32_t`) and `mpidr` (offset `+68`, `uint64_t`).
-     - **Aff3 safety guard**: In OS01, both BSP (`kernel/arch/aarch64/boot/main.c:1047`) and APs (`kernel/arch/aarch64/smp/smp.c:583`) store `mpidr_el1[31:0]` into `percpu_data[cpu].apic_id`. If `(mpidr & 0xFF00000000ULL) != 0` (non-zero `Aff3`), log a warning and skip that entry fail-closed rather than aliasing.
-     - Matches `(mpidr & 0x00FFFFFFu) == (percpu_data[cpu].apic_id & 0x00FFFFFFu)` across `cpu < percpu_table_capacity()`; rejects duplicate lower-24-bit matches fail-closed.
+     - Reads `gicc->acpi_id` (ACPI Processor UID, offset `+8`, `uint32_t`) and `gicc->mpidr` (offset `+68`, `uint64_t`).
+     - **Aff3 safety guard**: In OS01, both BSP (`kernel/arch/aarch64/boot/main.c:1047`) and APs (`kernel/arch/aarch64/smp/smp.c:583`) store `mpidr_el1[31:0]` into `percpu_data[cpu].arch_processor_id`. If `(mpidr & 0xFF00000000ULL) != 0` (non-zero `Aff3`), log a warning and skip that entry fail-closed rather than aliasing.
+     - Matches `(mpidr & 0x00FFFFFFu) == (percpu_data[cpu].arch_processor_id & 0x00FFFFFFu)` across `cpu < percpu_table_capacity()`; rejects duplicate lower-24-bit matches fail-closed.
 4. **Always calls `uacpi_table_unref(&madt_tbl)`** on every exit path before proceeding.
 
 #### `_CPC` Namespace Discovery & ACPI 6.4/6.5 Field Indices
 1. Walks namespace for:
    - Devices with `_HID == "ACPI0007"`: evaluates `_UID` accepting **both** `UACPI_OBJECT_INTEGER` and `UACPI_OBJECT_STRING` (strict base-10 decimal parse for string `_UID`), mapping to `logical_cpu` via `s_madt_map`.
-   - Legacy `UACPI_OBJECT_PROCESSOR` objects (`uacpi_namespace_node_info()` → `processor_id`), as fallback.
+   - Legacy `UACPI_OBJECT_PROCESSOR` objects (`uacpi_eval_simple(node, NULL, &obj)` → `uacpi_object_get_processor_info()` → `id`), as fallback.
 2. Evaluates `_CPC` via `uacpi_eval_typed(node, "_CPC", UACPI_OBJECT_PACKAGE_BIT, &pkg)`:
    - Validates `pkg->package->count >= 21` (`CPPC_V2_NUM_ENT`).
    - Extracts `num_entries = pkg[0]` and `revision = pkg[1]` (must be Integers, `num_entries >= 21`, `pkg->package->count >= num_entries`).
