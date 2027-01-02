@@ -99,13 +99,15 @@ $(TEST_BLD)/procfs_snap_production.o: $(TESTS_DIR)/kernel/fs/procfs_snap.c \
 		$(TEST_MOCK)/procfs_test_runtime.h \
 		$(TESTS_DIR)/kernel/include/fs/procfs_fmt.h \
 		$(TESTS_DIR)/kernel/include/fs/procfs.h \
-		$(TESTS_DIR)/kernel/include/arch/thermal.h
+		$(TESTS_DIR)/kernel/include/arch/thermal.h \
+		$(TESTS_DIR)/kernel/include/arch/cpufreq.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PROCFS_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/procfs_fmt_production.o: $(TESTS_DIR)/kernel/fs/procfs_fmt.c \
 		$(TESTS_DIR)/kernel/include/fs/procfs_fmt.h \
-		$(TESTS_DIR)/kernel/include/arch/thermal.h
+		$(TESTS_DIR)/kernel/include/arch/thermal.h \
+		$(TESTS_DIR)/kernel/include/arch/cpufreq.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FMT_HOST_CFLAGS) -c $< -o $@
 
@@ -119,6 +121,21 @@ $(TEST_BLD)/thermal_production.o: $(TESTS_DIR)/kernel/driver/thermal.c \
 		$(TEST_MOCK)/procfs_test_runtime.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PROCFS_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/cpufreq_production.o: $(TESTS_DIR)/kernel/driver/cpufreq.c \
+		$(TESTS_DIR)/kernel/include/arch/cpufreq.h \
+		$(TEST_MOCK)/procfs_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PROCFS_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/cpufreq_decode_production.o: $(TESTS_DIR)/kernel/driver/cpufreq_decode.c \
+		$(TESTS_DIR)/kernel/include/arch/cpufreq.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FMT_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_cpufreq-decode = $(FMT_HOST_CFLAGS) -I$(TEST_INC)
+LINK_GROUP_cpufreq-decode = $(TEST_BLD)/cpufreq_decode_production.o
+LINK_LDFLAGS_cpufreq-decode = -Wl,--gc-sections
 
 # ── monitor thermal plan, Task 1: instruction-scoped safe RDMSR ──
 # Host fixture test_thermal_fixup.elf links the REAL production
@@ -174,7 +191,7 @@ test-thermal-fixup test-thermal-affinity test-thermal-decode: $(TEST_BLD)/test_t
 
 # Aggregated procfs snapshot, task identity, thermal & dynamic 65-CPU /proc/stat suite
 LINK_CFLAGS_procfs-suite = $(PROCFS_HOST_CFLAGS)
-LINK_GROUP_procfs-suite = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o $(TEST_BLD)/klog_ring_production.o
+LINK_GROUP_procfs-suite = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o $(TEST_BLD)/klog_ring_production.o $(TEST_BLD)/cpufreq_production.o
 LINK_LDFLAGS_procfs-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-procfs

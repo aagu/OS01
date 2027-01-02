@@ -1,4 +1,5 @@
 #include <fs/procfs.h>
+#include <fs/procfs_fmt.h>
 #include <device/inspect.h>
 #include <driver/xhci.h>
 extern uint8_t xhci_controller_count(void) __attribute__((weak));
@@ -36,9 +37,9 @@ extern void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out) __attribute__
 // Root index of the first per-process directory: the fixed entries come
 // first and /proc/trace (tracing builds) sits right after /proc/usbstat.
 #ifdef CONFIG_KERNEL_EVENT_TRACE
-#define PROCFS_ROOT_TASK_INDEX 14
+#define PROCFS_ROOT_TASK_INDEX 15
 #else
-#define PROCFS_ROOT_TASK_INDEX 13
+#define PROCFS_ROOT_TASK_INDEX 14
 #endif
 
 // ── State char for /proc/<pid>/status ───────────────────────
@@ -547,6 +548,7 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
     case PROCFS_TYPE_STATUS:
     case PROCFS_TYPE_STAT:
     case PROCFS_TYPE_CPUINFO:
+    case PROCFS_TYPE_CPUFREQ:
     case PROCFS_TYPE_THERMAL:
     case PROCFS_TYPE_MEMINFO:
     case PROCFS_TYPE_BLOCK:
@@ -731,6 +733,13 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->type = VFS_FILE;
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_CPUINFO, 0);
+            return 0;
+        case 13:
+            // /proc/cpufreq → read-only per-CPU frequency telemetry
+            strcpy(entry->name, "cpufreq");
+            entry->type = VFS_FILE;
+            entry->size = PROCFS_CPUFREQ_CAP;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_CPUFREQ, 0);
             return 0;
 #ifdef CONFIG_KERNEL_EVENT_TRACE
         case PROCFS_ROOT_TASK_INDEX - 1:
@@ -938,6 +947,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_CPUINFO, 0);
+            break;
+        }
+        if (strcmp(name, "cpufreq") == 0) {
+            child_type = VFS_FILE;
+            child_size = PROCFS_CPUFREQ_CAP;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_CPUFREQ, 0);
             break;
         }
         if (strcmp(name, "thermal") == 0) {

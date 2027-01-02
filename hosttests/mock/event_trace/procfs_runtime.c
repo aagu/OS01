@@ -15,6 +15,7 @@
 #include <sched/task.h>
 #include <sched/accounting.h>
 #include <arch/thermal.h>
+#include <arch/cpufreq.h>
 #include <arch/clocksource.h>
 #include <log/klog_ring.h>
 #include <memory/pmm.h>
@@ -130,6 +131,17 @@ int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out)
 void thermal_read(uint32_t cpu, struct thermal_sample *out)
 {
     (void)cpu; memset(out, 0, sizeof(*out));
+}
+void cpufreq_read(uint32_t cpu, struct cpufreq_sample *out)
+{
+    (void)cpu; memset(out, 0, sizeof(*out));
+}
+void arch_cpufreq_global_info(struct cpufreq_global_info *out)
+{
+    if (!out) return;
+    out->backend_name = "none";
+    out->tsc_invariant = -1;
+    out->arat = -1;
 }
 unsigned net_device_count(void) { return 0; }
 struct net_device *net_device_get(unsigned index) { (void)index; return NULL; }

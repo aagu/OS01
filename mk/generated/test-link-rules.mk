@@ -306,6 +306,12 @@ $(TEST_BLD)/test_cpu_time_suite.o: $(TEST_CASES)/test_cpu_time_suite.c
 $(TEST_BLD)/test_cpu_time_suite.elf: $(TEST_BLD)/test_cpu_time_suite.o $(LINK_GROUP_cpu-time-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_cpu-time-suite) -o $@ $^
 
+$(TEST_BLD)/test_cpufreq_decode.o: $(TEST_CASES)/test_cpufreq_decode.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpufreq-decode)),$(LINK_CFLAGS_cpufreq-decode),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_cpufreq_decode.elf: $(TEST_BLD)/test_cpufreq_decode.o $(LINK_GROUP_cpufreq-decode)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_cpufreq-decode) -o $@ $^
+
 $(TEST_BLD)/test_cpumask_suite.o: $(TEST_CASES)/test_cpumask_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-cpumask)),$(LINK_CFLAGS_sched-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

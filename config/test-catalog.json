@@ -7718,6 +7718,30 @@
       "requires": []
     },
     {
+      "id": "test_cpufreq_decode",
+      "layer": "host",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "monitor.cpufreq.decode"
+      ],
+      "link": "cpufreq-decode",
+      "framework": "none",
+      "subcases": [
+        "cpufreq_aperf_normal_and_boost",
+        "cpufreq_aperf_idle_and_errors",
+        "cpufreq_cppc_meta_v3_and_v2",
+        "cpufreq_cppc_meta_validation",
+        "cpufreq_gas_space_decode"
+      ],
+      "source": "hosttests/cases/test_cpufreq_decode.c",
+      "subject": "cpufreq-decode",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_cpumask_suite",
       "layer": "host",
       "subsystem": "sched",
@@ -11782,7 +11806,8 @@
         "procfs_fmt_mounts_basic",
         "lsblk_size_formatting",
         "lsblk_parse_and_render",
-        "procfs_cpuinfo_fmt_and_snap"
+        "procfs_cpuinfo_fmt_and_snap",
+        "procfs_cpufreq_fmt_and_snap"
       ],
       "source": "hosttests/cases/test_procfs_suite.c",
       "subject": "procfs-suite",

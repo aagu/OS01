@@ -97,6 +97,35 @@ struct procfs_cpuinfo_snap {
     struct procfs_cpuinfo_cpu cpu[];
 };
 
+/* /proc/cpufreq — read-only per-CPU frequency telemetry (CPUFREQ-S0). */
+#define PROCFS_CPUFREQ_MAX_CPUS   64u
+#define PROCFS_CPUFREQ_HDR_CAP   192u
+#define PROCFS_CPUFREQ_LINE_CAP  256u
+#define PROCFS_CPUFREQ_CAP \
+    (PROCFS_CPUFREQ_HDR_CAP + PROCFS_CPUFREQ_MAX_CPUS * PROCFS_CPUFREQ_LINE_CAP)
+
+struct procfs_cpufreq_cpu {
+    uint32_t online;
+    uint32_t state;                     /* enum cpufreq_state */
+    uint32_t reason;                    /* enum cpufreq_reason */
+    uint32_t source;                    /* enum cpufreq_source */
+    uint32_t cpc_space;                 /* enum cpufreq_cpc_space */
+    uint32_t cur_khz;
+    uint32_t base_khz;
+    uint32_t min_khz;
+    uint32_t max_khz;
+    uint64_t sampled_ns;
+};
+
+struct procfs_cpufreq_snap {
+    uint64_t sample_ns;
+    char     backend[24];               /* "x86_aperf" | "acpi_cppc" | "none" */
+    int8_t   tsc_invariant;             /* 1, 0, or -1 (na) */
+    int8_t   arat;                      /* 1, 0, or -1 (na) */
+    uint32_t ncpu;
+    struct procfs_cpufreq_cpu cpu[];
+};
+
 /* /proc/thermal — group copy of the thermal cache entry. */
 struct procfs_thermal_snap {
     int32_t  temp_mc;
@@ -156,6 +185,8 @@ int procfs_fmt_pid_stat(const struct procfs_task_snap *s,
 int procfs_fmt_stat(const struct procfs_stat_snap *s,
                     char *buf, size_t bufsz);
 int procfs_fmt_cpuinfo(const struct procfs_cpuinfo_snap *s,
+                       char *buf, size_t bufsz);
+int procfs_fmt_cpufreq(const struct procfs_cpufreq_snap *s,
                        char *buf, size_t bufsz);
 int procfs_fmt_thermal(const struct procfs_thermal_snap *s,
                        char *buf, size_t bufsz);

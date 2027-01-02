@@ -63,6 +63,7 @@
 #include <fs/vfs.h>
 #include <sched/accounting.h>
 #include <arch/thermal.h>
+#include <arch/cpufreq.h>
 #include <memory/pmm.h>
 
 /* Included explicitly because the test TU does not preinclude it; the
@@ -1610,6 +1611,144 @@ static void case_test_procfs_cpuinfo_fmt_and_snap(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, lsblk_parse_and_render, NULL, case_test_lsblk_parse_and_render, NULL);
+
+static void case_test_procfs_cpufreq_fmt_and_snap(void)
+{
+    /* 1. Formatting all states (ok, static_meta, unsupported, stale) */
+    size_t snap4_sz = sizeof(struct procfs_cpufreq_snap) +
+                      4u * sizeof(struct procfs_cpufreq_cpu);
+    struct procfs_cpufreq_snap *snap = calloc(1, snap4_sz);
+    assert_true(snap != NULL);
+    snap->sample_ns = 1234567890ULL;
+    snprintf(snap->backend, sizeof(snap->backend), "x86_aperf");
+    snap->tsc_invariant = 1;
+    snap->arat = 1;
+    snap->ncpu = 4u;
+
+    snap->cpu[0] = (struct procfs_cpufreq_cpu){
+        .online = 1u,
+        .state = CPUFREQ_OK, .reason = CPUFREQ_REASON_NONE,
+        .source = CPUFREQ_SOURCE_X86_APERF_MPERF, .cpc_space = CPUFREQ_CPC_SPACE_NONE,
+        .cur_khz = 3840000u, .base_khz = 3000000u, .min_khz = 1200000u, .max_khz = 5100000u,
+        .sampled_ns = 1234500000ULL,
+    };
+    snap->cpu[1] = (struct procfs_cpufreq_cpu){
+        .online = 1u,
+        .state = CPUFREQ_STATIC_META, .reason = CPUFREQ_REASON_CPC_PCC_ONLY,
+        .source = CPUFREQ_SOURCE_ACPI_CPPC_META, .cpc_space = CPUFREQ_CPC_SPACE_PCC,
+        .cur_khz = 0u, .base_khz = 2200000u, .min_khz = 800000u, .max_khz = 2600000u,
+        .sampled_ns = 100ULL,
+    };
+    snap->cpu[2] = (struct procfs_cpufreq_cpu){
+        .online = 0u,
+        .state = CPUFREQ_UNSUPPORTED, .reason = CPUFREQ_REASON_HYPERVISOR,
+        .source = CPUFREQ_SOURCE_NONE, .cpc_space = CPUFREQ_CPC_SPACE_NONE,
+        .sampled_ns = 1234500000ULL,
+    };
+    snap->cpu[3] = (struct procfs_cpufreq_cpu){
+        .online = 1u,
+        .state = CPUFREQ_STALE, .reason = CPUFREQ_REASON_NONE,
+        .source = CPUFREQ_SOURCE_X86_APERF_MPERF, .cpc_space = CPUFREQ_CPC_SPACE_NONE,
+        .cur_khz = 3000000u, .base_khz = 3000000u,
+        .sampled_ns = 1000ULL,
+    };
+
+    char out[2048];
+    int n = procfs_fmt_cpufreq(snap, out, sizeof(out));
+    assert_true(n > 0);
+    assert_true(strstr(out, "Version: 1\n") != NULL);
+    assert_true(strstr(out, "SampleNs: 1234567890\n") != NULL);
+    assert_true(strstr(out, "Backend: x86_aperf\n") != NULL);
+    assert_true(strstr(out, "TscInvariant: 1\n") != NULL);
+    assert_true(strstr(out, "Arat: 1\n") != NULL);
+    assert_true(strstr(out, "CpuCount: 4\n") != NULL);
+    assert_true(strstr(out, "cpu0:\tonline=1 state=ok reason=none source=x86_aperf cpc_space=none cur_khz=3840000 base_khz=3000000 min_khz=1200000 max_khz=5100000 sampled_ns=1234500000\n") != NULL);
+    assert_true(strstr(out, "cpu1:\tonline=1 state=static_meta reason=cpc_pcc_only source=acpi_cppc_meta cpc_space=pcc cur_khz=0 base_khz=2200000 min_khz=800000 max_khz=2600000 sampled_ns=100\n") != NULL);
+    assert_true(strstr(out, "cpu2:\tonline=0 state=unsupported reason=hypervisor source=none") != NULL);
+    assert_true(strstr(out, "cpu3:\tonline=1 state=stale reason=none source=x86_aperf") != NULL);
+
+    /* Exact-fit vs 1-byte-short -EOVERFLOW */
+    assert_eq(procfs_fmt_cpufreq(snap, out, (size_t)n + 1u), n);
+    assert_eq(procfs_fmt_cpufreq(snap, out, (size_t)n), -EOVERFLOW);
+    free(snap);
+
+    /* 2. Worst-case 64-CPU max-length payload must fit within PROCFS_CPUFREQ_CAP */
+    size_t snap64_sz = sizeof(struct procfs_cpufreq_snap) +
+                       (size_t)PROCFS_CPUFREQ_MAX_CPUS * sizeof(struct procfs_cpufreq_cpu);
+    struct procfs_cpufreq_snap *snap64 = calloc(1, snap64_sz);
+    assert_true(snap64 != NULL);
+    snap64->sample_ns = UINT64_MAX;
+    snprintf(snap64->backend, sizeof(snap64->backend), "acpi_cppc");
+    snap64->tsc_invariant = -1;
+    snap64->arat = -1;
+    snap64->ncpu = PROCFS_CPUFREQ_MAX_CPUS;
+    for (uint32_t i = 0; i < PROCFS_CPUFREQ_MAX_CPUS; i++) {
+        snap64->cpu[i] = (struct procfs_cpufreq_cpu){
+            .online = 1u,
+            .state = CPUFREQ_UNSUPPORTED,
+            .reason = CPUFREQ_REASON_BACKEND_UNAVAILABLE,
+            .source = CPUFREQ_SOURCE_ACPI_CPPC_META,
+            .cpc_space = CPUFREQ_CPC_SPACE_SYSMEM,
+            .cur_khz = UINT32_MAX, .base_khz = UINT32_MAX,
+            .min_khz = UINT32_MAX, .max_khz = UINT32_MAX,
+            .sampled_ns = UINT64_MAX,
+        };
+    }
+    char *big = malloc(PROCFS_CPUFREQ_CAP);
+    assert_true(big != NULL);
+    int big_n = procfs_fmt_cpufreq(snap64, big, PROCFS_CPUFREQ_CAP);
+    assert_true(big_n > 0);
+    assert_true((size_t)big_n < PROCFS_CPUFREQ_CAP);
+    assert_eq(procfs_fmt_cpufreq(snap64, big, (size_t)big_n), -EOVERFLOW);
+    free(big);
+    free(snap64);
+
+    /* 3. Snapshot producer path & staleness demotion (OK stales, STATIC_META exempt) */
+    test_setup();
+    cpufreq_test_reset();
+    num_cpus = 2u;
+    test_cap_info[0] = (struct sched_cpu_capacity_info){ 1u, 1024u, 0u, 0u };
+    test_cap_info[1] = (struct sched_cpu_capacity_info){ 1u, 1024u, 0u, 0u };
+    procfs_test_now_ns_storage = 1000000000ULL; /* 1s */
+    assert_eq(cpufreq_subsys_init(), 0);
+
+    struct cpufreq_sample s_ok = {
+        .cur_khz = 3500000u, .base_khz = 3000000u,
+        .state = CPUFREQ_OK, .reason = CPUFREQ_REASON_NONE,
+        .source = CPUFREQ_SOURCE_X86_APERF_MPERF, .cpc_space = CPUFREQ_CPC_SPACE_NONE,
+        .sampled_ns = 1000000000ULL,
+    };
+    struct cpufreq_sample s_meta = {
+        .cur_khz = 0u, .base_khz = 2200000u, .min_khz = 800000u, .max_khz = 2600000u,
+        .state = CPUFREQ_STATIC_META, .reason = CPUFREQ_REASON_CPC_PCC_ONLY,
+        .source = CPUFREQ_SOURCE_ACPI_CPPC_META, .cpc_space = CPUFREQ_CPC_SPACE_PCC,
+        .sampled_ns = 1000000000ULL,
+    };
+    cpufreq_publish(0u, &s_ok);
+    cpufreq_publish(1u, &s_meta);
+
+    /* Fresh read at t = 2s */
+    procfs_test_now_ns_storage = 2000000000ULL;
+    char snap_buf[2048];
+    int gn = procfs_generate_node(PROCFS_TYPE_CPUFREQ, 0u, snap_buf, sizeof(snap_buf));
+    assert_true(gn > 0);
+    assert_true(strstr(snap_buf, "Backend: none\n") != NULL);
+    assert_true(strstr(snap_buf, "TscInvariant: na\n") != NULL);
+    assert_true(strstr(snap_buf, "cpu0:\tonline=1 state=ok ") != NULL);
+    assert_true(strstr(snap_buf, "cpu1:\tonline=1 state=static_meta ") != NULL);
+
+    /* After >3s (t = 5s): cpu0 demotes to stale, cpu1 stays static_meta */
+    procfs_test_now_ns_storage = 5000000000ULL;
+    gn = procfs_generate_node(PROCFS_TYPE_CPUFREQ, 0u, snap_buf, sizeof(snap_buf));
+    assert_true(gn > 0);
+    assert_true(strstr(snap_buf, "cpu0:\tonline=1 state=stale ") != NULL);
+    assert_true(strstr(snap_buf, "cpu1:\tonline=1 state=static_meta ") != NULL);
+
+    cpufreq_test_reset();
+    num_cpus = 8u;
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, procfs_cpuinfo_fmt_and_snap, NULL, case_test_procfs_cpuinfo_fmt_and_snap, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, procfs_cpufreq_fmt_and_snap, NULL, case_test_procfs_cpufreq_fmt_and_snap, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

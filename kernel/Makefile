@@ -255,6 +255,8 @@ NEUTRAL_KERNEL_C_SOURCES := \
     arch/random.c \
     random/random.c \
     driver/thermal.c \
+    driver/cpufreq.c \
+    driver/cpufreq_decode.c \
     driver/fan.c \
     ../libc/random/chacha20.c \
     ../runtime/builtins/udivti3.c \
