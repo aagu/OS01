@@ -484,6 +484,24 @@ int bugreport_collect_all(const char *stage_dir, const char *note,
     /* Explicit /etc whitelist only — never touch /etc/dropbear files */
     collect_file(mf, stage_dir, "/etc/inittab", "etc/inittab.txt",
                  BUGREPORT_ITEM_CAP, true, io_buf);
+    {
+        DIR *id = opendir("/etc/inittab.d");
+        if (id) {
+            struct dirent *ent;
+            while ((ent = readdir(id)) != NULL) {
+                if (!ent->d_name[0] || ent->d_name[0] == '.')
+                    continue;
+                char src_p[256], rel_p[256];
+                int n1 = snprintf(src_p, sizeof(src_p), "/etc/inittab.d/%s", ent->d_name);
+                int n2 = snprintf(rel_p, sizeof(rel_p), "etc/inittab.d/%s", ent->d_name);
+                if (n1 > 0 && (size_t)n1 < sizeof(src_p) && n2 > 0 && (size_t)n2 < sizeof(rel_p)) {
+                    collect_file(mf, stage_dir, src_p, rel_p,
+                                 BUGREPORT_ITEM_CAP, true, io_buf);
+                }
+            }
+            closedir(id);
+        }
+    }
     collect_file(mf, stage_dir, "/etc/profile", "etc/profile.txt",
                  BUGREPORT_ITEM_CAP, true, io_buf);
 

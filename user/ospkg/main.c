@@ -11,7 +11,6 @@ static void print_usage(void)
             "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] <command> [args]\n"
             "Commands:\n"
             "  sync-time            Calibrate system clock via SNTP / HTTP Date\n"
-            "  sync-system          Regenerate /etc/inittab, applet symlinks, and system.list\n"
             "  update               Sync remote INDEX.txt\n"
             "  list                 List available and installed packages (read-only)\n"
             "  install <name>...    Install or upgrade package(s) and dependencies\n"
@@ -842,8 +841,7 @@ int ospkg_main(int argc, char **argv)
                 return OSPKG_ERR_IO;
             }
             rc = cmd_rollback_dry(&ctx, pos_args[1]);
-        } else if (strcmp(cmd, "update") == 0 || strcmp(cmd, "recover") == 0 ||
-                   strcmp(cmd, "sync-system") == 0) {
+        } else if (strcmp(cmd, "update") == 0 || strcmp(cmd, "recover") == 0) {
             fprintf(stderr, "ospkg: --dry-run is not supported for %s\n", cmd);
             rc = OSPKG_ERR_IO;
         } else {
@@ -919,12 +917,6 @@ int ospkg_main(int argc, char **argv)
         ospkg_db_t db;
         if (ospkg_db_load(&ctx, &db) == 0) {
             rc = ospkg_apply_autoremove(&ctx, &db, false);
-            ospkg_db_free(&db);
-        }
-    } else if (strcmp(cmd, "sync-system") == 0) {
-        ospkg_db_t db;
-        if (ospkg_db_load(&ctx, &db) == 0) {
-            rc = ospkg_sync_system_state(&ctx, &db);
             ospkg_db_free(&db);
         }
     } else if (strcmp(cmd, "rollback") == 0) {

@@ -20,7 +20,7 @@ Stage 2 (Installed Target Boot):
   installed 256 MiB disk image, then verifies:
     1. Interactive serial shell prompt is reached.
     2. ``lsblk`` lists the installed root/ESP partitions.
-    3. ``/etc/inittab`` exists and ``/bin/sh`` is a valid symlink.
+    3. ``/etc/inittab.d/10-tty1.conf`` exists and ``/bin/sh`` is a valid symlink.
     4. ``ospkg verify`` exits 0 with no missing/corrupted package files.
     5. Clean ``poweroff``.
 
@@ -223,7 +223,7 @@ def run_probe(args: argparse.Namespace) -> int:
 
             checks = [
                 ("BOOT2_LSBLK", "lsblk && printf '%s%s\\n' LSBLK_ OK"),
-                ("BOOT2_INITTAB", "test -f /etc/inittab && printf '%s%s\\n' INITTAB_ OK"),
+                ("BOOT2_INITTAB", "test -f /etc/inittab.d/10-tty1.conf && printf '%s%s\\n' INITTAB_ OK"),
                 ("BOOT2_SH", "test -L /bin/sh && printf '%s%s\\n' SH_ OK"),
                 ("BOOT2_VERIFY", "ospkg verify && printf '%s%s\\n' VERIFY_ OK"),
             ]
