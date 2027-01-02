@@ -92,6 +92,7 @@ jobs:
           python3 tools/tests/test_pkg_auto_bump_revision.py
           python3 tools/tests/test_pkg_keygen.py
           python3 tools/tests/test_pkg_dev_proxy.py
+          python3 tools/tests/test_pkg_revision_pipeline.py
 
       - name: Package metadata preflight (offline)
         run: make pkg-preflight OFFLINE=1 STRICT_CI=1

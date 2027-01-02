@@ -1021,6 +1021,7 @@ def publish(
     policy: dict[str, Any],
     candidate_manifests: list[dict[str, Any]] | None = None,
     created_at: str | None = None,
+    external_config: Path | None = None,
 ) -> dict[str, Any]:
     store = Path(store)
     if os.environ.get("PACKAGES_DIR"):
@@ -1066,7 +1067,7 @@ def publish(
             Path(target_repos[profile]), profile, target_entry, policy
         )
 
-    _validate_candidate_manifests(candidate_manifests, lock, validated, policy)
+    _validate_candidate_manifests(candidate_manifests, lock, validated, policy, external_config=external_config)
 
     # Build immutable snapshot indexes and release document.
     doc_targets: dict[str, dict[str, Any]] = {}
