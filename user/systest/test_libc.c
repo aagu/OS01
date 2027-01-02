@@ -900,8 +900,8 @@ void test_libc_path_exec(void)
     int ok;
 
     // A symlink on the real filesystem, resolved by realpath.  The link
-    // lives on the ROOT filesystem (ext2): the tmpfs under /tmp has no
-    // symlink operation, so the kernel answers EOPNOTSUPP there.
+    // lives on the ROOT filesystem (ext2); /tmp supports symlinks too
+    // since tmpfs gained the symlink/readlink ops.
     unlink("/libc_path_link");
     unlink("/libc_path_target");
     fd = open("/libc_path_target", O_CREAT | O_WRONLY, 0644);
