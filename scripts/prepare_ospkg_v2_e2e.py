@@ -456,10 +456,18 @@ def _setup_signed_source(args: argparse.Namespace, out: Path) -> dict:
         shutil.copyfile(current_path(store, channel), dest)
         return dest
 
+    publish_lock = json.loads(json.dumps(e2e_lock))
+    for pkg_name, pkg_entry in publish_lock["targets"][args.profile]["packages"].items():
+        if pkg_entry.get("source") == "external":
+            ext_meta = external.get(pkg_name) if isinstance(external, dict) else None
+            pkg_rev = ext_meta.get("packaging_revision", 0) if isinstance(ext_meta, dict) else 0
+            if isinstance(pkg_rev, int) and not isinstance(pkg_rev, bool) and pkg_rev > 0:
+                pkg_entry["revision"] = int(pkg_entry["revision"]) + pkg_rev
+
     target_repos = {args.profile: str(source_repo)}
     publish_a = release.publish(
         store,
-        e2e_lock,
+        publish_lock,
         target_repos,
         SIGNED_SNAPSHOT_A,
         1,
@@ -487,7 +495,7 @@ def _setup_signed_source(args: argparse.Namespace, out: Path) -> dict:
 
     publish_b = release.publish(
         store,
-        e2e_lock,
+        publish_lock,
         target_repos,
         SIGNED_SNAPSHOT_B,
         2,
