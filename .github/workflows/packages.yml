@@ -321,7 +321,7 @@ jobs:
           for plat in opi6plus rpi5; do
             target="aarch64-$plat"
             echo "=== Building $target kernel + uefi ==="
-            make -j"$(nproc)" PROFILE=aarch64-clang AARCH64_PLATFORM="$plat" kernel build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI
+            make -j"$(nproc)" PROFILE=aarch64-clang AARCH64_PLATFORM="$plat" kernel "$PWD/build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI"
             test -f build/aarch64-clang/kernel/kernel.elf
             test -f build/aarch64-clang/artifacts/uefi/BOOTAA64.EFI
             bundle="build/$target/release-bundle"
