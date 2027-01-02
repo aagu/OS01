@@ -4,7 +4,7 @@
 # Explicit empty/layout directories for the legacy manifest path.  The
 # compositor derives its own directory set from the selected packages; legacy
 # manifests emit these rows so mkdisk no longer hardcodes them.
-ROOTFS_DIRS := /bin /home /etc /etc/dropbear /opt /opt/test /opt/test/m1lib /opt/test/m1env
+ROOTFS_DIRS := /bin /home /root /etc /etc/dropbear /opt /opt/test /opt/test/m1lib /opt/test/m1env /tmp /var/run
 # Flavor-aware program filter: the userspace-test image carries the ARCH-6
 # fsstress program (its suite boots this image and injects a test.plan step);
 # the capacity fixture keeps its own CAPACITY_TEST variant (compile-time

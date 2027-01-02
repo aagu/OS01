@@ -3,6 +3,8 @@ dir	/etc
 dir	/home
 dir	/lib
 dir	/opt
+dir	/root
+dir	/tmp
 dir	/usr
 dir	/var
 dir	/etc/dropbear
@@ -10,6 +12,7 @@ dir	/etc/inittab.d
 dir	/opt/test
 dir	/usr/share
 dir	/var/lib
+dir	/var/run
 dir	/usr/share/licenses
 dir	/var/lib/pkg
 dir	/usr/share/licenses/app
