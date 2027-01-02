@@ -109,7 +109,7 @@ int ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes)
             (char *)"-f",
             (char *)"-s",
             (char *)"-L",
-            (char *)"--max-time", (char *)"30",
+            (char *)"--max-time", (char *)"180",
             (char *)"-o", (char *)"-",
             (char *)url,
             NULL
@@ -284,7 +284,7 @@ int ospkg_fetch_url_mem(const char *url, size_t max_bytes,
             (char *)"-f",
             (char *)"-s",
             (char *)"-L",
-            (char *)"--max-time", (char *)"30",
+            (char *)"--max-time", (char *)"180",
             (char *)"-o", (char *)"-",
             (char *)url,
             NULL
