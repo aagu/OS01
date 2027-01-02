@@ -27,3 +27,5 @@ void *kmalloc(size_t size) { return malloc(size ? size : 1); }
 void kfree(void *ptr) { free(ptr); }
 
 __attribute__((weak)) bool ioapic_available(void) { return false; }
+/* Weak cpufreq hook default (kernel/driver/cpufreq.c is not linked here). */
+__attribute__((weak)) void arch_cpufreq_tick(uint32_t cpu) { (void)cpu; }

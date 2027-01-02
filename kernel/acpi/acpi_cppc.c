@@ -138,12 +138,15 @@ static void acpi_cppc_eval_cpu(uacpi_namespace_node *node, uint32_t acpi_uid)
     struct cpufreq_cppc_raw raw;
     memset(&raw, 0, sizeof(raw));
 
+    /* NumEntries and Revision must be integers.  The performance fields
+     * (2..5) may legally be Register buffers instead of integers on some
+     * firmware; treat those as 0 rather than discarding the whole CPU. */
     bool ok = extract_pkg_u32(&pkg, 0U, &raw.num_entries) &&
-              extract_pkg_u32(&pkg, 1U, &raw.revision) &&
-              extract_pkg_u32(&pkg, 2U, &raw.highest_perf) &&
-              extract_pkg_u32(&pkg, 3U, &raw.nominal_perf) &&
-              extract_pkg_u32(&pkg, 4U, &raw.lowest_nonlinear_perf) &&
-              extract_pkg_u32(&pkg, 5U, &raw.lowest_perf);
+              extract_pkg_u32(&pkg, 1U, &raw.revision);
+    (void)extract_pkg_u32(&pkg, 2U, &raw.highest_perf);
+    (void)extract_pkg_u32(&pkg, 3U, &raw.nominal_perf);
+    (void)extract_pkg_u32(&pkg, 4U, &raw.lowest_nonlinear_perf);
+    (void)extract_pkg_u32(&pkg, 5U, &raw.lowest_perf);
 
     if (!ok || raw.num_entries < CPPC_V2_MIN_ENTRIES || pkg.count < raw.num_entries) {
         uacpi_object_unref(pkg_obj);
@@ -160,12 +163,18 @@ static void acpi_cppc_eval_cpu(uacpi_namespace_node *node, uint32_t acpi_uid)
         sp13 == CPUFREQ_CPC_SPACE_PCC ||
         sp14 == CPUFREQ_CPC_SPACE_PCC) {
         cpc_space = CPUFREQ_CPC_SPACE_PCC;
-    } else if (sp13 != CPUFREQ_CPC_SPACE_NONE) {
-        cpc_space = sp13;
-    } else if (sp14 != CPUFREQ_CPC_SPACE_NONE) {
-        cpc_space = sp14;
-    } else if (sp7 != CPUFREQ_CPC_SPACE_NONE) {
-        cpc_space = sp7;
+    } else if (sp7 == CPUFREQ_CPC_SPACE_FFH ||
+               sp13 == CPUFREQ_CPC_SPACE_FFH ||
+               sp14 == CPUFREQ_CPC_SPACE_FFH) {
+        cpc_space = CPUFREQ_CPC_SPACE_FFH;
+    } else if (sp7 == CPUFREQ_CPC_SPACE_SYSMEM ||
+               sp13 == CPUFREQ_CPC_SPACE_SYSMEM ||
+               sp14 == CPUFREQ_CPC_SPACE_SYSMEM) {
+        cpc_space = CPUFREQ_CPC_SPACE_SYSMEM;
+    } else if (sp7 == CPUFREQ_CPC_SPACE_OTHER ||
+               sp13 == CPUFREQ_CPC_SPACE_OTHER ||
+               sp14 == CPUFREQ_CPC_SPACE_OTHER) {
+        cpc_space = CPUFREQ_CPC_SPACE_OTHER;
     }
 
     /* Optional CPPC v3 frequency fields at indices 21 (Lowest) and 22 (Nominal). */
