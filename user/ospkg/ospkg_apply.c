@@ -3030,6 +3030,45 @@ preflight_done:
     return rc;
 }
 
+typedef enum {
+    OSPKG_CACHE_FRESH = 0,
+    OSPKG_CACHE_STALE = 1,
+    OSPKG_CACHE_MISSING = 2,
+} ospkg_cache_state_t;
+
+static ospkg_cache_state_t ospkg_probe_cached_archive(
+    const ospkg_ctx_t *ctx, const ospkg_index_entry_t *entry,
+    char *out_path, size_t out_sz)
+{
+    if (!ctx || !entry) return OSPKG_CACHE_MISSING;
+    char pkg_path[OSPKG_MAX_PATH];
+    if (make_cache_pkg_path(ctx, entry->name, entry->version_str,
+                            pkg_archive_suffix(entry->filename),
+                            pkg_path, sizeof(pkg_path)) != 0) {
+        return OSPKG_CACHE_MISSING;
+    }
+    struct stat st;
+    if (stat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return OSPKG_CACHE_MISSING;
+    }
+    if (entry->format == 2) {
+        if ((uint64_t)st.st_size != entry->size) {
+            return OSPKG_CACHE_STALE;
+        }
+        char sha[OSPKG_MAX_SHA256];
+        if (ospkg_sha256_file(pkg_path, sha) != 0 ||
+            strcmp(sha, entry->sha256) != 0) {
+            return OSPKG_CACHE_STALE;
+        }
+    }
+    if (out_path && out_sz > 0) {
+        if (snprintf(out_path, out_sz, "%s", pkg_path) >= (int)out_sz) {
+            return OSPKG_CACHE_MISSING;
+        }
+    }
+    return OSPKG_CACHE_FRESH;
+}
+
 int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
                                const ospkg_index_entry_t *entry, bool dry_run,
                                char *out_path, size_t out_sz)
@@ -3143,6 +3182,48 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
         fprintf(stderr, "ospkg: dependency cycle detected\n");
         free(order); free(paths); free(infos); free(fls);
         return OSPKG_ERR_VERIFY;
+    }
+
+    if (ctx->dry_run
+#ifdef OSPKG_TEST_LOCAL_REPO
+        && !ctx->local_repo_mode
+#endif
+    ) {
+        size_t missing_cnt = 0;
+        size_t stale_cnt = 0;
+        ospkg_cache_state_t *states =
+            (ospkg_cache_state_t *)calloc(plan_count, sizeof(ospkg_cache_state_t));
+        if (!states) {
+            free(order); free(paths); free(infos); free(fls);
+            return OSPKG_ERR_IO;
+        }
+        for (size_t i = 0; i < plan_count; i++) {
+            states[i] = ospkg_probe_cached_archive(ctx, plan[i], NULL, 0);
+            if (states[i] == OSPKG_CACHE_MISSING) missing_cnt++;
+            else if (states[i] == OSPKG_CACHE_STALE) stale_cnt++;
+        }
+        if (missing_cnt > 0 || stale_cnt > 0) {
+            ospkg_progress_clear();
+            for (size_t k = 0; k < plan_count; k++) {
+                size_t idx = order[k];
+                const ospkg_index_entry_t *e = plan[idx];
+                const ospkg_db_entry_t *prev = ospkg_db_find_const(db, e->name);
+                const char *cache_tag =
+                    states[idx] == OSPKG_CACHE_FRESH ? "cached" :
+                    (states[idx] == OSPKG_CACHE_STALE ? "stale-cache" : "uncached");
+                printf("dry-run: %s %s %s (%s)\n",
+                       prev ? "upgrade" : "install",
+                       e->name, e->version_str, cache_tag);
+            }
+            printf("dry-run: %zu package(s) (%zu uncached, %zu stale); "
+                   "archive-level file preview skipped (download disabled)\n",
+                   plan_count, missing_cnt, stale_cnt);
+            printf("dry-run: %zu package(s); no changes written\n", plan_count);
+            free(states);
+            free(order); free(paths); free(infos); free(fls);
+            return OSPKG_OK;
+        }
+        free(states);
     }
 
     int rc = OSPKG_OK;

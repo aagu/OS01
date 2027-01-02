@@ -3253,6 +3253,102 @@ HOST_CASE(ospkg, test_ospkg_time_sync, NULL, test_ospkg_time_sync, NULL)
 HOST_CASE(ospkg, test_essential_upgrade_rollback_and_fand_unprotect, NULL, test_essential_upgrade_rollback_and_fand_unprotect, NULL)
 HOST_CASE(ospkg, test_ospkg_bootstrap_and_sync_system, NULL, test_ospkg_bootstrap_and_sync_system, NULL)
 HOST_CASE(ospkg, test_ospkg_progress, NULL, test_ospkg_progress, NULL)
+
+static void test_dry_run_two_tier_preview(void)
+{
+    char base[OSPKG_MAX_PATH];
+    snprintf(base, sizeof(base), "/tmp/ospkg_dryrun_test_%d", (int)getpid());
+    ospkg_rm_rf(base);
+    assert(ospkg_mkdir_p(base, 0755) == 0);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+    assert(ospkg_mkdir_p(root, 0755) == 0);
+    assert(ospkg_mkdir_p(repo, 0755) == 0);
+
+    char p_proc[OSPKG_MAX_PATH], p_plat[OSPKG_MAX_PATH], p_bid[OSPKG_MAX_PATH];
+    snprintf(p_proc, sizeof(p_proc), "%s/proc", root);
+    assert(ospkg_mkdir_p(p_proc, 0755) == 0);
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root);
+    write_str(p_plat, "x86_64-uefi\n");
+    write_str(p_bid, "boot-dryrun-1\n");
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    unsetenv("OSPKG_ABI");
+    unsetenv("OSPKG_TARGET");
+
+    char dev_url[OSPKG_MAX_PATH + 16];
+    snprintf(dev_url, sizeof(dev_url), "file://%s", repo);
+
+    /* Build app v0.1.0 rev 1 and install it (caches archive v0.1.0) */
+    char sha1[OSPKG_MAX_SHA256], msha1[OSPKG_MAX_SHA256];
+    uint64_t sz1 = 0;
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "-", "/bin/app", "app-v1", 0755,
+                     sha1, &sz1, msha1);
+    char rows[2048];
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz1, sha1, sha1, msha1);
+    write_dev_index_v2(repo, "local-dev-dry1", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    /* 1. Uncached package: --dry-run install succeeds with index-level preview */
+    const char *upd_args[] = { "--dev-repo", dev_url, "update" };
+    assert(run_v2_args(root, upd_args, 3) == OSPKG_OK);
+    const char *dry_inst[] = { "--dev-repo", dev_url, "--dry-run", "install", "app" };
+    assert(run_v2_args(root, dry_inst, 5) == OSPKG_OK);
+    char p_app[OSPKG_MAX_PATH];
+    snprintf(p_app, sizeof(p_app), "%s/bin/app", root);
+    struct stat st;
+    assert(stat(p_app, &st) != 0);
+
+    /* Actually install v1 so cache has app-0.1.0.ospkg */
+    const char *real_inst[] = { "--dev-repo", dev_url, "install", "app" };
+    assert(run_v2_args(root, real_inst, 4) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v1");
+
+    /* 2. Rebuild app with SAME version 0.1.0 but NEW bytes -> stale cache!
+     *    --dry-run upgrade MUST succeed via index-level fallback (NOT SHA-256 mismatch). */
+    char sha2[OSPKG_MAX_SHA256], msha2[OSPKG_MAX_SHA256];
+    uint64_t sz2 = 0;
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "-", "/bin/app", "app-v2-rebuilt-same-ver", 0755,
+                     sha2, &sz2, msha2);
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz2, sha2, sha2, msha2);
+    write_dev_index_v2(repo, "local-dev-dry2", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    const char *dry_upg[] = { "--dev-repo", dev_url, "--dry-run", "upgrade", "app" };
+    assert(run_v2_args(root, dry_upg, 5) == OSPKG_OK);
+    /* Still v1 on disk */
+    assert_file_eq(p_app, "app-v1");
+
+    /* 3. Fresh cache: seed exact v2 bytes into cache -> full archive-level dry-run succeeds */
+    char src_obj[OSPKG_MAX_PATH], dst_cache[OSPKG_MAX_PATH];
+    snprintf(src_obj, sizeof(src_obj), "%s/objects/sha256/%s", repo, sha2);
+    snprintf(dst_cache, sizeof(dst_cache), "%s/var/lib/pkg/cache/app-0.1.0.ospkg", root);
+    FILE *fin = fopen(src_obj, "rb");
+    FILE *fout = fopen(dst_cache, "wb");
+    assert(fin && fout);
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fin)) > 0) {
+        assert(fwrite(buf, 1, n, fout) == n);
+    }
+    fclose(fin);
+    fclose(fout);
+    assert(run_v2_args(root, dry_upg, 5) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v1");
+
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_ospkg_progress_cli, NULL, test_ospkg_progress_cli, NULL)
+HOST_CASE(ospkg, test_dry_run_two_tier_preview, NULL, test_dry_run_two_tier_preview, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
