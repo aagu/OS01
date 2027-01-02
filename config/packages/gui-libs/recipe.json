@@ -3,17 +3,13 @@
   "config_files": [],
   "conflicts": [],
   "depends": [
+    "libgfx",
     "fonts",
     "libc"
   ],
-  "description": "OS01 graphics, windowing and declarative UI runtime libraries",
+  "description": "OS01 windowing and declarative UI runtime libraries",
   "domain": "runtime",
   "files": [
-    {
-      "from": "artifact/libgfx.so",
-      "mode": "0755",
-      "path": "/lib/libgfx.so"
-    },
     {
       "from": "artifact/libwm.so",
       "mode": "0755",
@@ -23,29 +19,16 @@
       "from": "artifact/libui.so",
       "mode": "0755",
       "path": "/lib/libui.so"
-    },
-    {
-      "from": "sysroot/usr/share/licenses/freetype/FTL.TXT",
-      "mode": "0644",
-      "path": "/usr/share/licenses/freetype/FTL.TXT"
-    },
-    {
-      "from": "sysroot/usr/share/licenses/freetype/NOTICE",
-      "mode": "0644",
-      "path": "/usr/share/licenses/freetype/NOTICE"
     }
   ],
   "format": 1,
   "instance_dirs": [],
   "license": "OS01",
-  "license_files": [
-    "/usr/share/licenses/freetype/FTL.TXT",
-    "/usr/share/licenses/freetype/NOTICE"
-  ],
+  "license_files": [],
   "links": [],
   "name": "gui-libs",
   "protected": false,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,

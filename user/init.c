@@ -342,12 +342,12 @@ static void parse_inittab(void)
 static void setup_fallback_actions(void)
 {
     printf("init: no inittab actions, using built-in defaults\n");
-    int fd = open("/bin/busybox", O_RDONLY);
+    int fd = open("/bin/console", O_RDONLY);
     if (fd >= 0) {
         close(fd);
-        add_action(ACT_RESPAWN, "tty1", "/bin/busybox ash");
-    } else {
         add_action(ACT_RESPAWN, "tty1", "/bin/console");
+    } else {
+        add_action(ACT_RESPAWN, "tty1", "/bin/busybox ash");
     }
 }
 

@@ -1,0 +1,39 @@
+{
+  "applets": [],
+  "config_files": [
+    "/etc/inittab.d/10-tty1.conf"
+  ],
+  "conflicts": [],
+  "depends": [
+    "libgfx",
+    "libc",
+    "busybox"
+  ],
+  "description": "OS01 fullscreen TUI console (tty1)",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/console.elf",
+      "mode": "0755",
+      "path": "/bin/console"
+    },
+    {
+      "from": "source/config/inittab.d/10-tty1.conf",
+      "mode": "0644",
+      "path": "/etc/inittab.d/10-tty1.conf"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "console",
+  "protected": true,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}
