@@ -107,18 +107,11 @@ void monitor_wm_fmt_thermal_summary(const struct monitor_model *m, char *out, si
 {
     if (!out || cap == 0u) return;
     char freq[40];
-    bool show_freq = (m && m->cpufreq_available);
-    if (show_freq)
-        monitor_wm_fmt_freq_summary(m, freq, sizeof(freq));
+    monitor_wm_fmt_freq_summary(m, freq, sizeof(freq));
 
     if (!m || !m->thermal_valid || m->thermal.state != MONITOR_THERMAL_STATE_OK) {
-        if (show_freq) {
-            snprintf(out, cap, "TEMP: -- | %s | Tasks: %u",
-                     freq, (unsigned)m->nproc_rows);
-        } else {
-            snprintf(out, cap, "TEMP: -- | Tasks: %u",
-                     m ? (unsigned)m->nproc_rows : 0u);
-        }
+        snprintf(out, cap, "TEMP: -- | %s | Tasks: %u",
+                 freq, m ? (unsigned)m->nproc_rows : 0u);
         return;
     }
     int32_t mc = m->thermal.temp_mc;
@@ -126,13 +119,8 @@ void monitor_wm_fmt_thermal_summary(const struct monitor_model *m, char *out, si
     uint32_t amc = neg ? (uint32_t)(-(int64_t)mc) : (uint32_t)mc;
     uint32_t whole = amc / 1000u;
     uint32_t tenth = (amc % 1000u) / 100u;
-    if (show_freq) {
-        snprintf(out, cap, "TEMP: %s%u.%uC | %s | Tasks: %u",
-                 neg ? "-" : "", whole, tenth, freq, (unsigned)m->nproc_rows);
-    } else {
-        snprintf(out, cap, "TEMP: %s%u.%uC | Tasks: %u",
-                 neg ? "-" : "", whole, tenth, (unsigned)m->nproc_rows);
-    }
+    snprintf(out, cap, "TEMP: %s%u.%uC | %s | Tasks: %u",
+             neg ? "-" : "", whole, tenth, freq, (unsigned)m->nproc_rows);
 }
 
 void monitor_wm_fmt_cpu_row(const struct monitor_cpu_row *row, char *out, size_t cap)
@@ -142,19 +130,15 @@ void monitor_wm_fmt_cpu_row(const struct monitor_cpu_row *row, char *out, size_t
         out[0] = '\0';
         return;
     }
+    char pct[16];
+    char fstr[16];
     if (!row->online) {
-        snprintf(out, cap, "cpu%-2u off", (unsigned)row->cpu_id);
+        snprintf(out, cap, "cpu%-2u off %10s", (unsigned)row->cpu_id, "--");
         return;
     }
-    char pct[16];
     fmt_pct(&row->pct, pct, sizeof(pct));
-    if (row->freq_valid) {
-        char fstr[16];
-        fmt_khz_safe(row->freq_khz, fstr, sizeof(fstr));
-        snprintf(out, cap, "cpu%-2u %6s %10s", (unsigned)row->cpu_id, pct, fstr);
-    } else {
-        snprintf(out, cap, "cpu%-2u %6s", (unsigned)row->cpu_id, pct);
-    }
+    fmt_khz_safe(row->freq_valid ? row->freq_khz : 0u, fstr, sizeof(fstr));
+    snprintf(out, cap, "cpu%-2u %6s %10s", (unsigned)row->cpu_id, pct, fstr);
 }
 
 void monitor_wm_fmt_proc_row(const struct monitor_process_row *row, char *out, size_t cap)
