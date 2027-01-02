@@ -40,6 +40,11 @@
 #include <monitor/model.h>
 #include <monitor/render.h>
 
+/* Must match kernel/include/fs/procfs_fmt.h (pinned by test_procfs_suite.c). */
+_Static_assert(MONITOR_CPUFREQ_HDR_CAP == 192u, "cpufreq header cap");
+_Static_assert(MONITOR_CPUFREQ_LINE_CAP == 256u, "cpufreq line cap");
+_Static_assert(MONITOR_CPUFREQ_CAP == 16576u, "cpufreq total cap");
+
 #define HOSTTEST_SUITE_ID "hosttests"
 
 /* ==================== COLLECT ==================== */

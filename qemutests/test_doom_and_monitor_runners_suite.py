@@ -759,12 +759,39 @@ from qemutests import monitor_test as mt
 # ── transcript builders ───────────────────────────────────────────────
 
 
+def _cpufreq_dump(cpu_lines: list[str], size: int = 16576) -> str:
+    return (
+        "CPFREQ_BEGIN\n"
+        f"-r--r--r--    1     {size} /proc/cpufreq\n"
+        "CPFREQ_MID\n"
+        "Version: 1\n"
+        "SampleNs: 123456789\n"
+        "Backend: x86_aperf\n"
+        "TscInvariant: 0\n"
+        "Arat: 0\n"
+        f"CpuCount: {len(cpu_lines)}\n"
+        + "".join(line + "\n" for line in cpu_lines)
+        + "CPFREQ_END\n"
+    )
+
+
+def _cpu_line_x86(cpu_id: int = 0, reason: str = "hypervisor") -> str:
+    return (
+        f"cpu{cpu_id}:\tonline=1 state=unsupported reason={reason} "
+        "source=x86_aperf cpc_space=none cur_khz=0 base_khz=3000000 "
+        "min_khz=0 max_khz=0 sampled_ns=123456000"
+    )
+
+
+_CPUFREQ_X86 = _cpufreq_dump([_cpu_line_x86(0)])
+
+
 def _guest_results(snapshot=(7, 0), churn=(3, 0), pty=(6, 0), rss=(6, 0)):
     out = []
     for mode, (p, f) in (("snapshot", snapshot), ("churn", churn),
                          ("pty", pty), ("rss", rss)):
         out.append(f"[MONITOR TEST] RESULT: mode={mode} pass={p} fail={f}")
-    return "\n".join(out) + "\n"
+    return "\n".join(out) + "\n" + _CPUFREQ_X86
 
 
 def _frame(total="55.0%", nproc_rows=1, spin="100.0%",
@@ -923,6 +950,36 @@ class GateTests(unittest.TestCase):
         rs = mt.evaluate_transcript(1, txt)
         self.assertTrue(any("unsupported" in r for r in rs))
 
+    def test_cpufreq_gate_enforced(self):
+        good = _guest_results() + _frame() + _frame() + "MONITOR SHELL ALIVE\n"
+        self.assertEqual(mt.evaluate_transcript(1, good), [])
+
+        cases = [
+            ("missing markers", good.replace(_CPUFREQ_X86, ""), "CPFREQ_END"),
+            ("wrong reason",
+             good.replace("reason=hypervisor", "reason=backend_unavailable"),
+             "reason=backend_unavailable"),
+            ("st_size too small",
+             good.replace("16576 /proc/cpufreq", "10 /proc/cpufreq"),
+             "st_size"),
+            ("cpu count mismatch",
+             good.replace("CpuCount: 1", "CpuCount: 2"),
+             "CpuCount"),
+        ]
+        for name, txt, needle in cases:
+            with self.subTest(case=name):
+                rs = mt.evaluate_transcript(1, txt)
+                self.assertTrue(rs, name)
+                self.assertTrue(any(needle in r for r in rs), rs)
+
+    def test_fatal_diagnostics_rejected(self):
+        for marker in ("[lockdep] VIOLATION cycle", "[kernel panic] boom"):
+            with self.subTest(marker=marker):
+                good = _guest_results() + _frame() + _frame() \
+                    + "MONITOR SHELL ALIVE\n" + marker + "\n"
+                rs = mt.evaluate_transcript(1, good)
+                self.assertTrue(any("fatal diagnostic" in r for r in rs), rs)
+
 
 # ── dual-core tolerance gate ──────────────────────────────────────────
 
@@ -1052,6 +1109,7 @@ class RunnerDriverTests(unittest.TestCase):
                 "[MONITOR TEST] RESULT: mode=rss pass=6 fail=0\n",
             "monitor --samples": "".join(
                 _frame() for _ in range(nframes)),
+            "ls -l /proc/cpufreq": _CPUFREQ_X86,
         }
         if marker:
             prog["echo MONITOR SHELL ALIVE"] = "MONITOR SHELL ALIVE\n"

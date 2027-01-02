@@ -879,11 +879,34 @@ class M3RunnerMigrationTests(unittest.TestCase):
             fw = Path(td) / "QEMU_EFI.fd"
             fw.write_bytes(b"\x00" * 64)
             build = Path(td) / "build"
-            base_text = "\n".join(aarch64_acpi_e2e.REQUIRED_MARKERS) + "\n"
+            base_text = "\n".join(aarch64_acpi_e2e.REQUIRED_MARKERS) + "\n# \n\n"
+            a64_cpufreq = (
+                "CPFREQ_BEGIN\n"
+                "-r--r--r--    1     16576 /proc/cpufreq\n"
+                "CPFREQ_MID\n"
+                "Version: 1\n"
+                "SampleNs: 9000\n"
+                "Backend: none\n"
+                "TscInvariant: na\n"
+                "Arat: na\n"
+                "CpuCount: 2\n"
+                "cpu0:\tonline=1 state=unsupported reason=backend_unavailable "
+                "source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 "
+                "max_khz=0 sampled_ns=9000\n"
+                "cpu1:\tonline=1 state=unsupported reason=backend_unavailable "
+                "source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 "
+                "max_khz=0 sampled_ns=9000\n"
+                "CPFREQ_END\n"
+            )
+
+            def on_send(sess, data):
+                if "ls -l /proc/cpufreq" in data.decode("utf-8", "replace"):
+                    sess.text += a64_cpufreq
 
             orig = aarch64_acpi_e2e.MachineSession
             aarch64_acpi_e2e.MachineSession = lambda p, run_dir=None, timeout_s=None: M3Runners__FakeMachineSession(
                 p, run_dir=run_dir, timeout_s=timeout_s, initial_text=base_text,
+                on_send=on_send,
             )
             try:
                 args = SimpleNamespace(
@@ -900,8 +923,51 @@ class M3RunnerMigrationTests(unittest.TestCase):
             self.assertEqual(len(reports), 1)
             data = json.loads(reports[0].read_text(encoding="utf-8"))
             self.assertEqual(data["schema_version"], 2)
+            self.assertEqual(data["status"], "PASS")
             self.assertIn("virt,acpi=on,gic-version=3", data["argv"])
             self.assertNotIn("-no-shutdown", data["argv"])
+
+    def test_aarch64_acpi_cpufreq_fail_closed_reason_enforced(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fw = Path(td) / "QEMU_EFI.fd"
+            fw.write_bytes(b"\x00" * 64)
+            base_text = "\n".join(aarch64_acpi_e2e.REQUIRED_MARKERS) + "\n# \n\n"
+            bad_dump = (
+                "CPFREQ_BEGIN\n"
+                "-r--r--r--    1     16576 /proc/cpufreq\n"
+                "CPFREQ_MID\n"
+                "Version: 1\n"
+                "SampleNs: 9000\n"
+                "Backend: none\n"
+                "TscInvariant: na\n"
+                "Arat: na\n"
+                "CpuCount: 1\n"
+                "cpu0:\tonline=1 state=unsupported reason=hypervisor "
+                "source=none cpc_space=none cur_khz=0 base_khz=0 min_khz=0 "
+                "max_khz=0 sampled_ns=9000\n"
+                "CPFREQ_END\n"
+            )
+
+            def on_send(sess, data):
+                if "ls -l /proc/cpufreq" in data.decode("utf-8", "replace"):
+                    sess.text += bad_dump
+
+            orig = aarch64_acpi_e2e.MachineSession
+            aarch64_acpi_e2e.MachineSession = lambda p, run_dir=None, timeout_s=None: M3Runners__FakeMachineSession(
+                p, run_dir=run_dir, timeout_s=timeout_s, initial_text=base_text,
+                on_send=on_send,
+            )
+            try:
+                args = SimpleNamespace(
+                    qemu="qemu-system-aarch64", firmware=str(fw), image="/tmp/disk.img",
+                    gic_version="3", smp=2, memory=512, timeout=5, poweroff=False,
+                    log_file="", build_dir="", profile="aarch64-clang",
+                )
+                rc = aarch64_acpi_e2e.run_e2e(args)
+            finally:
+                aarch64_acpi_e2e.MachineSession = orig
+
+            self.assertEqual(rc, 1)
 
     def test_usb_hotplug_profiles_and_shell_cmd(self) -> None:
         for arch in ("x86_64", "aarch64"):
