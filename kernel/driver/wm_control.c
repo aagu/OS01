@@ -7,6 +7,7 @@
  */
 
 #include <driver/wm_control.h>
+#include <arch/irq.h>
 #include <errno.h>
 #include <fs/poll.h>
 #include <list.h>
@@ -444,6 +445,7 @@ int wm_ctl_submit(wm_ctl_msg_t *msg)
 
         add_timer(&tmr);
         schedule();
+        arch_local_irq_enable();
         del_timer_sync(&tmr);
         wait_queue_disarm_wq(&slot->wq);
 

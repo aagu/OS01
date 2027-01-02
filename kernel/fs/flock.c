@@ -11,6 +11,7 @@
 //     kmalloc/kfree/schedule() are NEVER called while holding g_flock_lock.
 
 #include <fs/flock.h>
+#include <arch/irq.h>
 #include <fs/file.h>
 #include <fs/vfs.h>
 #include <sched/task.h>
@@ -374,6 +375,7 @@ int flock_fcntl(file_t *f, files_t *owner, pid_t owner_pid,
         }
 
         schedule();
+        arch_local_irq_enable();
         wait_queue_disarm_wq(&g_flock_wq);
 
         if (signal_wait_should_abort(current)) {

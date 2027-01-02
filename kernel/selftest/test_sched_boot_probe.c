@@ -14,6 +14,7 @@
  */
 
 #include <sched/task.h>
+#include <arch/irq.h>
 #include <sched/internal.h>
 #include <percpu/percpu.h>
 #include <time/timer.h>
@@ -50,8 +51,10 @@ int test_sched_boot_probe(void)
      *    late selftest case). */
     if (!sched_boot_probe_ran) {
         uint64_t deadline = jiffies + 200;   /* 2 s at 100 Hz — bounded */
-        while (!sched_boot_probe_ran && jiffies < deadline)
+        while (!sched_boot_probe_ran && jiffies < deadline) {
             schedule();
+            arch_local_irq_enable();
+        }
     }
     if (!sched_boot_probe_ran)
         return 2;
