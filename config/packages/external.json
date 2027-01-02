@@ -130,22 +130,14 @@
         "yes",
         "zcat"
       ],
-      "config_files": [
-        "/etc/inittab.d/10-tty1.conf"
-      ],
+      "config_files": [],
       "conflicts": [],
       "depends": [
         "libc"
       ],
       "description": "BusyBox multi-call binary and applet links",
       "domain": "runtime",
-      "files": [
-        {
-          "from": "source/config/inittab.d/10-tty1.conf",
-          "mode": "0644",
-          "path": "/etc/inittab.d/10-tty1.conf"
-        }
-      ],
+      "files": [],
       "instance_dirs": [],
       "license": "GPL-2.0-only",
       "license_files": [

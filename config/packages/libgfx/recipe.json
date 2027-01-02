@@ -1,0 +1,43 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "libc"
+  ],
+  "description": "OS01 graphics rendering library (libgfx + FreeType)",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/libgfx.so",
+      "mode": "0755",
+      "path": "/lib/libgfx.so"
+    },
+    {
+      "from": "sysroot/usr/share/licenses/freetype/FTL.TXT",
+      "mode": "0644",
+      "path": "/usr/share/licenses/freetype/FTL.TXT"
+    },
+    {
+      "from": "sysroot/usr/share/licenses/freetype/NOTICE",
+      "mode": "0644",
+      "path": "/usr/share/licenses/freetype/NOTICE"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01 AND (FTL OR GPL-2.0-only)",
+  "license_files": [
+    "/usr/share/licenses/freetype/FTL.TXT",
+    "/usr/share/licenses/freetype/NOTICE"
+  ],
+  "links": [],
+  "name": "libgfx",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "lib",
+  "version": "0.1.0"
+}
