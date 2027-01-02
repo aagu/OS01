@@ -285,7 +285,7 @@
         "aarch64"
       ],
       "package": "tinycc",
-      "packaging_revision": 1,
+      "packaging_revision": 2,
       "protected": false,
       "stage": "tinycc",
       "type": "user",
