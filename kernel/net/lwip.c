@@ -245,6 +245,10 @@ void net_lwip_start(void)
             netif_set_link_up(nif);
         }
 
+        /* Publish the adapter pointer before dhcp_start() can transmit a
+         * DHCPDISCOVER so an immediate DHCPOFFER cannot hit -ENETDOWN. */
+        __atomic_store_n(&ndev->adapter, nif, __ATOMIC_RELEASE);
+
         /* Report what actually happened for THIS adapter: the interface
          * is up under its registered name, and dhcp_start() really ran
          * with the result lwIP returned.  A failed DHCP start keeps the
@@ -259,7 +263,6 @@ void net_lwip_start(void)
             log_warn("net: %s dhcp_start rc=%d\n", ndev->name, (int)rc);
         }
 
-        __atomic_store_n(&ndev->adapter, nif, __ATOMIC_RELEASE);
         adapter->active = true;
         __atomic_fetch_add(&s_active_adapters, 1, __ATOMIC_RELEASE);
     }

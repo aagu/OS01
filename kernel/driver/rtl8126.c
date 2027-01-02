@@ -239,10 +239,12 @@ void rtl8126_core_enable_irq(struct rtl8126_core *dev, bool enable)
         rtl_w32(dev, RTL8126_REG_INTR_STATUS, 0xFFFFFFFFU);
         rtl_w32(dev, RTL8126_REG_INTR_MASK, RTL8126_INTR_DEFAULT_MASK);
         dev->irq_enabled = true;
+        dev->rx_unavail_masked = false;
     } else {
         rtl_w32(dev, RTL8126_REG_INTR_MASK, 0U);
         rtl_w32(dev, RTL8126_REG_INTR_STATUS, 0xFFFFFFFFU);
         dev->irq_enabled = false;
+        dev->rx_unavail_masked = false;
     }
 }
 
@@ -257,6 +259,15 @@ uint32_t rtl8126_core_handle_irq(struct rtl8126_core *dev)
     }
     /* W1C acknowledge all pending interrupt bits. */
     rtl_w32(dev, RTL8126_REG_INTR_STATUS, status);
+    /* Prevent RX_UNAVAIL/RX_FIFO_OVF interrupt storms while the RX ring is full
+     * (e.g. early boot before tcpip_thread drains the ring). poll_rx() re-arms
+     * RX_UNAVAIL and clears any residual status bits once it runs. */
+    if ((status & (RTL8126_INTR_RX_UNAVAIL | RTL8126_INTR_RX_FIFO_OVF)) != 0U &&
+        !dev->rx_unavail_masked) {
+        rtl_w32(dev, RTL8126_REG_INTR_MASK,
+                RTL8126_INTR_DEFAULT_MASK & ~RTL8126_INTR_RX_UNAVAIL);
+        dev->rx_unavail_masked = true;
+    }
     dev->irq_count++;
     if ((status & RTL8126_INTR_LINK_CHG) != 0U) {
         (void)rtl8126_core_update_link(dev);
@@ -645,7 +656,8 @@ static void rtl8126_irq_handler(unsigned int irq, void *ctx, struct pt_regs *reg
         net_device_set_link(inst->ndev, inst->core.link_up);
     }
     if ((status & (RTL8126_INTR_RX_OK | RTL8126_INTR_RX_UNAVAIL |
-                   RTL8126_INTR_TX_OK | RTL8126_INTR_LINK_CHG)) != 0U) {
+                   RTL8126_INTR_RX_FIFO_OVF | RTL8126_INTR_TX_OK |
+                   RTL8126_INTR_LINK_CHG)) != 0U) {
         sys_mbox_wake();
     }
 }
@@ -701,7 +713,18 @@ static unsigned rtl8126_net_poll_rx(struct net_device *ndev, unsigned budget)
     if (cur_link != prev_link) {
         net_device_set_link(ndev, cur_link);
     }
-    return rtl8126_core_poll_rx(&inst->core, budget, rtl8126_rx_deliver_lwip, ndev);
+    unsigned processed = rtl8126_core_poll_rx(&inst->core, budget, rtl8126_rx_deliver_lwip, ndev);
+    if (inst->core.irq_enabled) {
+        uint32_t sts = rtl_r32(&inst->core, RTL8126_REG_INTR_STATUS);
+        if (sts != 0U && sts != 0xFFFFFFFFU) {
+            rtl_w32(&inst->core, RTL8126_REG_INTR_STATUS, sts);
+        }
+        if (inst->core.rx_unavail_masked) {
+            inst->core.rx_unavail_masked = false;
+            rtl_w32(&inst->core, RTL8126_REG_INTR_MASK, RTL8126_INTR_DEFAULT_MASK);
+        }
+    }
+    return processed;
 }
 
 static bool rtl8126_net_get_link(struct net_device *ndev)
