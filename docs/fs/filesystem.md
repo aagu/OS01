@@ -248,7 +248,7 @@ In-memory filesystem (~430 lines). `tmpfs_init()` allocates a root `tmpfs_node_t
 
 - **Block chain**: Files store a singly-linked list of `tmpfs_block_ptr_t` entries, each pointing to a 4KB page. Pages are allocated on demand (`alloc_4k_page` + `Phy_To_Virt`).
 - **Directories**: Store children in a dynamically-grown array (`kmalloc`/`memcpy`/`kfree`, no `realloc`).
-- **Full VFS ops**: Supports read, write, create, unlink, mkdir, rmdir, rename, and truncate.
+- **Full VFS ops**: Supports read, write, create, unlink, mkdir, rmdir, rename, truncate, symlink, and readlink.
 - **Case-sensitive** (`flags = 0`).
 
 ---
